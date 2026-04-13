@@ -52,6 +52,7 @@ vite-preview.log
 # Environment / Firebase local config
 .firebaserc
 firebase-debug.log
+.firebase/
 
 # Local data / design sources
 data/shared-store.json
