@@ -50,9 +50,10 @@ apk-download-qr.png
 vite-preview.log
 
 # Environment / Firebase local config
-.firebaserc
 firebase-debug.log
 .firebase/
+android/keystore.properties
+android/keystore/
 
 # Local data / design sources
 data/shared-store.json

@@ -1,0 +1,31 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function ownsAccount(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    match /accounts/{userId} {
+      allow create, read, update, delete: if ownsAccount(userId);
+    }
+
+    // Marketplace collections are client-synced today, so authenticated
+    // users need shared access until we move more filtering server-side.
+    match /rideOffers/{offerId} {
+      allow read, write: if signedIn();
+    }
+
+    match /trips/{tripId} {
+      allow read, write: if signedIn();
+    }
+
+    match /notifications/{notificationId} {
+      allow read, write: if signedIn();
+    }
+  }
+}

@@ -2,13 +2,13 @@ import { initializeApp } from "firebase/app";
 import { getFirestore, collection, addDoc } from "firebase/firestore";
 
 const firebaseConfig = {
-    apiKey: "AIzaSyCdarhgeDVba6Dz5xNGcyvkBFK7Vp8XMSg",
-    authDomain: "ladakh-connect1.firebaseapp.com",
-    projectId: "ladakh-connect1",
-    storageBucket: "ladakh-connect1.firebasestorage.app",
-    messagingSenderId: "665150606046",
-    appId: "1:665150606046:web:a3f2ce2cdf7b460987904f",
-    measurementId: "G-WS5L3SL28C"
+  apiKey: "AIzaSyDhCOMgDyxHrC_c5XqqKl_MopFpiZiD00M",
+  authDomain: "ladakh-connect-8fd80.firebaseapp.com",
+  projectId: "ladakh-connect-8fd80",
+  storageBucket: "ladakh-connect-8fd80.firebasestorage.app",
+  messagingSenderId: "123365996700",
+  appId: "1:123365996700:web:7719b13b22d10d8f299559",
+  measurementId: "G-9DE7J6TDLZ"
 };
 
 const app = initializeApp(firebaseConfig);

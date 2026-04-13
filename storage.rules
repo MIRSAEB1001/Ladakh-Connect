@@ -1,0 +1,27 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function ownsUserFolder(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    match /avatars/{userId}/{allPaths=**} {
+      allow read: if signedIn();
+      allow write: if ownsUserFolder(userId);
+    }
+
+    match /vehicles/{userId}/{allPaths=**} {
+      allow read: if signedIn();
+      allow write: if ownsUserFolder(userId);
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
