@@ -3,50 +3,93 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Taxi Booking Ladakh</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700;900&display=swap" rel="stylesheet">
+    <title>Ladakh Connect</title>
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700;800&family=Manrope:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet">
     <script>
       tailwind.config = {
         theme: {
           extend: {
             colors: {
               mmt: {
-                red: '#e41f2a', // MakeMyTrip Primary Red
-                darkRed: '#c91b25',
-                blue: '#2196f3',
+                red: '#D12052',
+                darkRed: '#F45B26',
+                blue: '#03AED2',
+                yellow: '#F8DE22',
                 black: '#000000',
                 gray: '#4a4a4a',
                 bg: '#f2f2f2',
               },
-              seat: {
-                beige: '#E8DCCA', // Light leather
-                beigeDark: '#C7B299', // Shadow/Stroke
-                selected: '#1ec25d', // Green selection
-                booked: '#d1d5db',
-              },
-              ladakh: {
-                blue: '#0066CC',
-                sky: '#4DA8DA',
-                maroon: '#8B2131',
-                gold: '#FFD700',
-              }
+              primary: '#9B5DE5',
+              'on-primary': '#ffffff',
+              'primary-container': '#1d1430',
+              'primary-fixed': '#00F5D4',
+              'on-primary-fixed': '#041418',
+              secondary: '#00BBF9',
+              'on-secondary': '#041218',
+              'secondary-container': '#0d2230',
+              'on-secondary-container': '#9ee9ff',
+              tertiary: '#F15BB5',
+              'on-tertiary': '#2a0920',
+              'tertiary-container': '#321225',
+              'on-tertiary-container': '#ffd2ea',
+              'accent-red': '#D12052',
+              'accent-yellow': '#F8DE22',
+              'accent-kinetic': '#F45B26',
+              surface: '#0a0a0a',
+              background: '#0a0a0a',
+              'on-surface': '#ffffff',
+              'on-surface-variant': '#9fa3b8',
+              outline: '#463953',
+              'outline-variant': '#2a2433',
+              'surface-container-lowest': '#080808',
+              'surface-container-low': '#121212',
+              'surface-container': '#17171a',
+              'surface-container-high': '#1b1b1f',
+              'surface-container-highest': '#242428',
+              error: '#ff6b9e',
+              'on-error': '#230514',
+              'night-bg': '#0a0a0a',
+              'night-surface-low': '#121212',
+              'night-surface': '#17171a',
+              'night-surface-high': '#1b1b1f',
+              'night-surface-highest': '#242428',
+              'night-outline': '#463953',
+              'night-primary': '#9B5DE5',
+              'night-primary-deep': '#440080',
+              'night-secondary': '#00BBF9',
+              'night-tertiary': '#F15BB5',
+              'night-yellow': '#FEE440',
+              'night-text-muted': '#9fa3b8',
             },
             fontFamily: {
-              sans: ['Lato', 'sans-serif'], // MMT uses a clean sans similar to Lato/Roboto
+              sans: ['Manrope', 'sans-serif'],
+              headline: ['Space Grotesk', 'sans-serif'],
+              body: ['Manrope', 'sans-serif'],
+              label: ['Space Grotesk', 'sans-serif'],
             },
             boxShadow: {
               'card': '0 2px 8px 0 rgba(0,0,0,0.1)',
               'floating': '0 4px 16px 0 rgba(0,0,0,0.2)',
+              'ambient': '0 24px 60px rgba(15,23,42,0.08)',
+              'kinetic': '0 20px 50px rgba(0,103,126,0.14)',
             }
           }
         }
       }
     </script>
     <style>
+      .material-symbols-outlined {
+        font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 24;
+      }
       body {
-        font-family: 'Lato', sans-serif;
-        background-color: #f2f2f2;
+        font-family: 'Manrope', sans-serif;
+        background:
+          radial-gradient(circle at top left, rgba(155, 93, 229, 0.12), transparent 24%),
+          radial-gradient(circle at bottom right, rgba(0, 187, 249, 0.1), transparent 26%),
+          #0a0a0a;
+        color: #ffffff;
       }
       .no-scrollbar::-webkit-scrollbar {
         display: none;
@@ -62,18 +105,13 @@
     "lucide-react": "https://aistudiocdn.com/lucide-react@^0.555.0",
     "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
     "react/": "https://aistudiocdn.com/react@^19.2.0/",
-    "react": "https://aistudiocdn.com/react@^19.2.0",
-    "firebase/app": "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js",
-    "firebase/auth": "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js",
-    "firebase/analytics": "https://www.gstatic.com/firebasejs/10.8.0/firebase-analytics.js",
-    "firebase/firestore": "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js",
-    "firebase/": "https://aistudiocdn.com/firebase@^12.6.0/"
+    "react": "https://aistudiocdn.com/react@^19.2.0"
   }
 }
 </script>
 </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="./index.tsx"></script>
+    <script type="module" src="/index.tsx"></script>
   </body>
 </html>

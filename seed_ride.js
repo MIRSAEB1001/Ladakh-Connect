@@ -27,20 +27,19 @@ const seedRide = async () => {
         const rideData = {
             driverId: driverUid,
             driverName: driverName,
+            vehicleNo: "JK-01-AB-1234",
+            vehicleType: "Toyota Innova",
             from: "Leh",
             to: "Kargil",
             date: dateStr,
             time: "10:00 AM",
-            price: 1000,
-            seats: 3,
-            vehicle: "Toyota Innova",
-            rating: 4.5, // Mock rating
-            status: "active",
-            createdAt: Date.now()
+            totalSeats: 7,
+            bookedSeats: [],
+            rating: 4.5
         };
 
         console.log("Creating Ride Offer...");
-        const docRef = await addDoc(collection(db, 'rides'), rideData);
+        const docRef = await addDoc(collection(db, 'rideOffers'), rideData);
         console.log(`Ride Offer Created. ID: ${docRef.id}`);
 
         console.log("SUCCESS: Ride Seeded.");

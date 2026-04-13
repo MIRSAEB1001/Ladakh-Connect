@@ -1,1087 +1,1787 @@
-import React, { useState, useMemo, useEffect } from 'react';
+﻿import React, { useEffect, useMemo, useState } from 'react';
+import { CITIES, DESTINATION_IMAGES, VEHICLES } from '../../constants';
 import { useApp } from '../../context/AppContext';
-import { storage, db } from '../../firebase';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { collection, getDocs, deleteDoc, updateDoc, deleteField } from 'firebase/firestore';
-import { Navigation, User, LogOut, MapPin, ShieldCheck, Wallet, ChevronRight, MessageCircle, Plus, Calendar, Clock, IndianRupee, X, ArrowRight, History, Home, Phone, Star, Menu, CheckCircle, Search, Users, Edit, Trash2, FileText, Loader2, Check, AlertCircle } from 'lucide-react';
-import { ChatScreen } from '../common/ChatScreen';
-import { DatePicker } from '../common/DatePicker';
-import { VEHICLE_WHITELIST } from '../../constants';
+import { AppNotification, RideOffer, Trip } from '../../types';
+import { BrandLockup } from '../common/Brand';
+import type { ChangeEvent } from 'react';
 
-type OwnerView = 'marketplace' | 'my-rides' | 'bookings' | 'profile' | 'history' | 'wallet';
+type OwnerView = 'home' | 'trips' | 'alerts' | 'profile' | 'editProfile';
+type RideTab = 'upcoming' | 'past' | 'all';
 
-export default function OwnerDashboard() {
-  const { user, updateUser, logout, deleteAccount, rideOffers, publishRide, trips, updateTripStatus, updateRideOffer, cancelRideOffer, completeRide, withdrawFromWallet, driverBalance } = useApp();
+type PublishDraft = {
+  from: string;
+  to: string;
+  date: string;
+  time: string;
+};
 
-  const [showAddRide, setShowAddRide] = useState(false);
-  const [showEditRide, setShowEditRide] = useState(false);
-  const [editingRide, setEditingRide] = useState<any>(null);
-  const [activeChatTripId, setActiveChatTripId] = useState<string | null>(null);
-  const [showWithdrawModal, setShowWithdrawModal] = useState(false);
-  const [activeTab, setActiveTab] = useState<'posted' | 'booked' | 'active' | 'completed'>('posted');
-  const [currentView, setCurrentView] = useState<OwnerView>('marketplace');
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [expandedTripId, setExpandedTripId] = useState<string | null>(null);
+const timeOptions = ['05:30 AM', '06:00 AM', '06:30 AM', '07:00 AM', '08:30 AM', '10:00 AM', '01:30 PM', '03:00 PM'];
 
-  // Edit Profile State
-  const [showEditProfile, setShowEditProfile] = useState(false);
-  const [editFormData, setEditFormData] = useState({
-    name: '',
-    mobile: '',
-    vehicleNo: '',
-    vehicleType: ''
-  });
-  const [otpSent, setOtpSent] = useState(false);
-  const [otp, setOtp] = useState('');
-
-  // Initialize form data when opening modal
-  useEffect(() => {
-    if (showEditProfile && user) {
-      setEditFormData({
-        name: user.name,
-        mobile: user.mobile,
-        vehicleNo: user.vehicleNo || '',
-        vehicleType: user.vehicleType || ''
-      });
-      setOtpSent(false);
-      setOtp('');
-    }
-  }, [showEditProfile, user]);
-
-  const handleClearAllData = async () => {
-    if (window.confirm("CRITICAL WARNING: This will WIPE ALL DATA (Trips, Bookings, Wallet, Documents) for ALL USERS, keeping only Login Details. Are you sure?")) {
-      const password = prompt("Enter admin password to confirm (type 'admin'):");
-      if (password !== 'admin') return alert("Wrong password.");
-
-      try {
-        const tripsSnap = await getDocs(collection(db, 'trips'));
-        const offersSnap = await getDocs(collection(db, 'rideOffers'));
-        const usersSnap = await getDocs(collection(db, 'users'));
-
-        const deletePromises = [
-          ...tripsSnap.docs.map(d => deleteDoc(d.ref)),
-          ...offersSnap.docs.map(d => deleteDoc(d.ref)),
-          ...usersSnap.docs.map(d => updateDoc(d.ref, {
-            walletBalance: 0,
-            escrowBalance: 0,
-            documents: {},
-            verificationStatus: 'none',
-            vehicleNo: deleteField(),
-            vehicleType: deleteField(),
-            profileImage: deleteField()
-          }))
-        ];
-
-        await Promise.all(deletePromises);
-        alert("System Wiped: All trips, offers, and user data (except login) have been cleared.");
-        window.location.reload();
-      } catch (error) {
-        console.error("Error clearing data:", error);
-        alert("Failed to clear data: " + error);
-      }
-    }
-  };
-
-  // Document Upload State
-  const [uploading, setUploading] = useState<{ [key: string]: boolean }>({});
-  const [uploadedDocs, setUploadedDocs] = useState<{ [key: string]: string }>({});
-
-  const handleFileUpload = async (file: File, docType: string) => {
-    if (!user?.uid) return;
-    if (!['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png'].includes(file.type)) {
-      alert("Only JPG/JPEG/PNG files are allowed.");
-      return;
-    }
-    if (file.size > 500 * 1024) {
-      alert("File size must be less than 500KB.");
-      return;
-    }
-
-    setUploading(prev => ({ ...prev, [docType]: true }));
-    try {
-      const storageRef = ref(storage, `drivers/${user.uid}/documents/${docType}.jpg`);
-      const metadata = { contentType: file.type };
-      const timeoutPromise = new Promise((_, reject) => {
-        setTimeout(() => reject(new Error("Upload timed out.")), 15000);
-      });
-
-      await Promise.race([
-        uploadBytes(storageRef, file, metadata),
-        timeoutPromise
-      ]);
-
-      const url = await getDownloadURL(storageRef);
-      setUploadedDocs(prev => ({ ...prev, [docType]: url }));
-      const newDocs = { ...user?.documents, ...uploadedDocs, [docType]: url };
-      await updateUser({ documents: newDocs });
-
-    } catch (error: any) {
-      console.error("Upload failed:", error);
-      alert("Upload failed. Please try again.");
-    } finally {
-      setUploading(prev => ({ ...prev, [docType]: false }));
-    }
-  };
-
-  const handleProfileImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      try {
-        const storageRef = ref(storage, `users/${user?.uid}/profile.jpg`);
-        const snapshot = await uploadBytes(storageRef, file);
-        const url = await getDownloadURL(snapshot.ref);
-        await updateUser({ profileImage: url });
-        alert("Profile Picture Updated!");
-      } catch (error) {
-        console.error("Upload failed", error);
-        alert("Failed to upload profile picture.");
-      }
-    }
-  };
-
-  const handleProfileUpdate = async () => {
-    // Check if mobile changed
-    if (editFormData.mobile !== user?.mobile && !otpSent) {
-      // Simulate OTP Request
-      setOtpSent(true);
-      alert("OTP sent to new mobile number: " + editFormData.mobile);
-      return;
-    }
-
-    if (otpSent) {
-      if (otp !== '123456') { // Mock OTP Verification
-        alert("Invalid OTP");
-        return;
-      }
-    }
-
-    // Save changes
-    await updateUser({
-      name: editFormData.name,
-      mobile: editFormData.mobile,
-      vehicleNo: editFormData.vehicleNo,
-      vehicleType: editFormData.vehicleType
-    });
-
-    alert("Profile Updated Successfully!");
-    setShowEditProfile(false);
-    setOtpSent(false);
-  };
-
-  // Add Ride Form State
-  const [newRide, setNewRide] = useState({
-    from: 'Leh',
-    to: 'Srinagar',
-    date: new Date().toISOString().split('T')[0],
-    time: '07:00 AM',
-    price: 0,
-    totalSeats: 7,
-    vehicleType: 'Toyota Innova',
-    seatPrices: {} as { [key: number]: number },
-    activeSeats: [] as number[]
+const fileToDataUrl = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Unable to read image.'));
+    reader.readAsDataURL(file);
   });
 
-  const myTrips = trips.filter(t => t.driverId === user?.uid || t.driverName === user?.name);
-  const activeTrips = myTrips.filter(t => t.status !== 'COMPLETED' && t.status !== 'CANCELLED');
-  const completedTrips = myTrips.filter(t => t.status === 'COMPLETED');
-  const totalEarnings = myTrips.filter(t => t.status === 'COMPLETED').reduce((acc, t) => acc + t.cost, 0);
-  const todayEarnings = completedTrips.filter(t => new Date(t.date).toDateString() === new Date().toDateString()).reduce((acc, t) => acc + t.cost, 0);
+const notificationStyles: Record<AppNotification['tone'], { shadow: string; chip: string; iconWrap: string; icon: string }> = {
+  success: {
+    shadow: 'bg-[#0ebdfc]',
+    chip: 'text-[#0ebdfc]',
+    iconWrap: 'bg-[#0ebdfc] shadow-[4px_4px_0_0_#00394e]',
+    icon: 'check_circle',
+  },
+  warning: {
+    shadow: 'bg-[#ff7ac6]',
+    chip: 'text-[#ff7ac6]',
+    iconWrap: 'bg-[#ff7ac6] shadow-[4px_4px_0_0_#4a1404]',
+    icon: 'priority_high',
+  },
+  promo: {
+    shadow: 'bg-[#F15BB5]',
+    chip: 'text-[#ffd2ea] bg-[#321225] px-2 rounded-full',
+    iconWrap: 'bg-[#F15BB5] shadow-[4px_4px_0_0_#8f2f6b]',
+    icon: 'bolt',
+  },
+  primary: {
+    shadow: 'bg-[#9B5DE5]',
+    chip: 'text-[#9B5DE5]',
+    iconWrap: 'bg-[#9B5DE5] shadow-[4px_4px_0_0_#56003b]',
+    icon: 'dashboard',
+  },
+  info: {
+    shadow: 'bg-[#9B5DE5]',
+    chip: 'text-[#9B5DE5]',
+    iconWrap: 'bg-[#9B5DE5] shadow-[4px_4px_0_0_#41007a]',
+    icon: 'notifications',
+  },
+};
 
-  const averageRating = useMemo(() => {
-    const ratedTrips = completedTrips.filter(t => t.userRating);
-    if (ratedTrips.length === 0) return "New";
-    const sum = ratedTrips.reduce((acc, t) => acc + (t.userRating || 0), 0);
-    return (sum / ratedTrips.length).toFixed(1);
-  }, [completedTrips]);
+const routeMeta: Record<string, { distance: string; weather: string }> = {
+  'Leh-Srinagar': { distance: '420 km', weather: 'Long-haul corridor' },
+  'Srinagar-Leh': { distance: '420 km', weather: 'Long-haul corridor' },
+  'Leh-Nubra': { distance: '160 km', weather: 'High altitude' },
+  'Nubra-Leh': { distance: '160 km', weather: 'High altitude' },
+  'Leh-Pangong': { distance: '225 km', weather: 'Lake approach' },
+  'Pangong-Leh': { distance: '225 km', weather: 'Lake approach' },
+  'Leh-Kargil': { distance: '220 km', weather: 'Mountain pass' },
+  'Kargil-Leh': { distance: '220 km', weather: 'Mountain pass' },
+  'Kargil-Srinagar': { distance: '205 km', weather: 'Valley link' },
+  'Srinagar-Kargil': { distance: '205 km', weather: 'Valley link' },
+  'Kargil-Jammu': { distance: '420 km', weather: 'Highway corridor' },
+  'Jammu-Kargil': { distance: '420 km', weather: 'Highway corridor' },
+  'Leh-Zanskar': { distance: '460 km', weather: 'Remote mountain road' },
+  'Zanskar-Leh': { distance: '460 km', weather: 'Remote mountain road' },
+  'Kargil-Zanskar': { distance: '240 km', weather: 'Valley mountain road' },
+  'Zanskar-Kargil': { distance: '240 km', weather: 'Valley mountain road' },
+  'Leh-Jammu': { distance: '700 km', weather: 'Interstate route' },
+  'Jammu-Leh': { distance: '700 km', weather: 'Interstate route' },
+};
 
-  const availableRides = rideOffers
-    .filter(offer => (offer.totalSeats - (offer.bookedSeats?.length || 0)) > 0)
-    .filter(offer => !offer.status || offer.status === 'OPEN') // ONLY SHOW OPEN RIDES
-    .filter(offer => {
-      // Filter out past rides
-      try {
-        const [tTime, tAmpm] = offer.time.split(' ');
-        const [tHours, tMinutes] = tTime.split(':');
-        let th = parseInt(tHours);
-        if (tAmpm === 'PM' && th !== 12) th += 12;
-        if (tAmpm === 'AM' && th === 12) th = 0;
+const getRouteMeta = (from: string, to: string) => routeMeta[`${from}-${to}`] || { distance: 'Scenic route', weather: 'Mountain road' };
 
-        const rideDate = new Date(offer.date);
-        rideDate.setHours(th, parseInt(tMinutes), 0, 0);
+const parseDeparture = (date: string, time: string) => {
+  const [clock, suffix] = time.split(' ');
+  const [rawHour, rawMinute] = clock.split(':').map(Number);
+  let hour = rawHour;
+  if (suffix === 'PM' && hour < 12) hour += 12;
+  if (suffix === 'AM' && hour === 12) hour = 0;
+  const departure = new Date(`${date}T00:00:00`);
+  departure.setHours(hour, rawMinute, 0, 0);
+  return departure;
+};
 
-        return rideDate > new Date(); // Only show future rides
-      } catch (e) {
-        return true; // Keep if date parsing fails to avoid empty list on error
-      }
-    })
-    .sort((a, b) => {
-      const timeA = a.createdAt || 0;
-      const timeB = b.createdAt || 0;
-      return timeB - timeA;
-    });
+const getNextFuturePublishDraft = (from = 'Leh', to = 'Nubra'): PublishDraft => {
+  const now = Date.now();
+  const today = new Date(now).toISOString().split('T')[0];
+  const nextTime = timeOptions.find((option) => parseDeparture(today, option).getTime() > now);
 
-  const myPostedRides = rideOffers.filter(o => (o.driverId === user?.uid || o.driverName === user?.name) && (o.totalSeats - (o.bookedSeats?.length || 0) > 0) && o.status !== 'COMPLETED' && o.status !== 'CANCELLED');
-
-  const handlePublish = () => {
-    const activeCount = activeTrips.length + myPostedRides.length;
-    if (activeCount >= 10) return alert("You can only have a maximum of 10 active rides.");
-
-    const [timePart, ampm] = newRide.time.split(' ');
-    const [hours, minutes] = timePart.split(':');
-    let h = parseInt(hours);
-    if (ampm === 'PM' && h !== 12) h += 12;
-    if (ampm === 'AM' && h === 12) h = 0;
-
-    const rideDateObj = new Date(newRide.date);
-    rideDateObj.setHours(h, parseInt(minutes), 0, 0);
-
-    const oneHourFromNow = new Date();
-    oneHourFromNow.setHours(oneHourFromNow.getHours() + 1);
-
-    if (rideDateObj < oneHourFromNow) return alert("You must post rides at least 1 hour in advance.");
-
-    const hasOverlap = [...activeTrips, ...myPostedRides].some(trip => {
-      const [tTime, tAmpm] = trip.time.split(' ');
-      const [tHours, tMinutes] = tTime.split(':');
-      let th = parseInt(tHours);
-      if (tAmpm === 'PM' && th !== 12) th += 12;
-      if (tAmpm === 'AM' && th === 12) th = 0;
-      const tripDateObj = new Date(trip.date);
-      tripDateObj.setHours(th, parseInt(tMinutes), 0, 0);
-      const diffHours = Math.abs(rideDateObj.getTime() - tripDateObj.getTime()) / 36e5;
-      return diffHours < 1;
-    });
-
-    if (hasOverlap) return alert("You have another ride scheduled within 1 hour.");
-
-    publishRide({
-      vehicleNo: user?.vehicleNo || '',
-      vehicleType: newRide.vehicleType,
-      from: newRide.from,
-      to: newRide.to,
-      date: newRide.date,
-      time: newRide.time,
-      pricePerSeat: newRide.price,
-      totalSeats: newRide.totalSeats,
-      activeSeats: newRide.activeSeats.length > 0 ? newRide.activeSeats : Array.from({ length: newRide.totalSeats }, (_, i) => i + 1),
-      seatPrices: newRide.seatPrices,
-      driverName: user?.name,
-      driverId: user?.uid,
-      bookedSeats: []
-    });
-    setShowAddRide(false);
-    alert('Ride Published Successfully!');
-    setCurrentView('my-rides');
-  };
-
-  const handleUpdateRide = () => {
-    if (!editingRide) return;
-    updateRideOffer(editingRide.id, {
-      from: editingRide.from,
-      to: editingRide.to,
-      date: editingRide.date,
-      time: editingRide.time,
-      pricePerSeat: editingRide.pricePerSeat,
-      totalSeats: editingRide.totalSeats,
-      activeSeats: editingRide.activeSeats,
-      seatPrices: editingRide.seatPrices
-    });
-    setShowEditRide(false);
-    setEditingRide(null);
-    alert('Ride Updated Successfully!');
-  };
-
-  const handleNavigate = (view: string) => {
-    if (view === 'bookings' || view === 'history') setCurrentView('my-rides');
-    else setCurrentView(view as OwnerView);
-    setIsMenuOpen(false);
-  };
-
-  const handleWithdraw = async (amount: number, details: any) => {
-    const success = await withdrawFromWallet(amount);
-    if (success) {
-      alert(`Withdrawal request for \u20B9${amount} sent successfully!`);
-      setShowWithdrawModal(false);
-    }
-  };
-
-  if (activeChatTripId) {
-    return <ChatScreen tripId={activeChatTripId} onBack={() => setActiveChatTripId(null)} />;
+  if (nextTime) {
+    return { from, to, date: today, time: nextTime };
   }
 
-  const DriverHeader = () => (
-    <div className="bg-[var(--driver-bg)] text-[var(--driver-text)] p-6 pt-6 rounded-b-[2rem] shadow-xl mb-6 relative overflow-hidden">
-      {/* Abstract shapes */}
-      <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full translate-x-10 -translate-y-10 blur-xl"></div>
-      <div className="absolute bottom-0 left-0 w-24 h-24 bg-black/10 rounded-full -translate-x-5 translate-y-5 blur-lg"></div>
+  const tomorrow = new Date(now + 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+  return { from, to, date: tomorrow, time: timeOptions[0] };
+};
 
-      <div className="relative z-10 flex justify-between items-center mb-6">
+const formatDate = (date: string) =>
+  new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+
+const isOfferPast = (offer: RideOffer) => parseDeparture(offer.date, offer.time).getTime() < Date.now();
+const getBookableSeatCount = (offer: RideOffer) => Math.max(0, offer.totalSeats - offer.blockedSeats.length);
+
+const timeUntilStart = (offer: RideOffer) => {
+  const departure = parseDeparture(offer.date, offer.time);
+  const diffMs = departure.getTime() - Date.now();
+  if (diffMs <= 0) return '00:00';
+  const totalMinutes = Math.floor(diffMs / 60000);
+  const hours = String(Math.floor(totalMinutes / 60)).padStart(2, '0');
+  const minutes = String(totalMinutes % 60).padStart(2, '0');
+  return `${hours}:${minutes}`;
+};
+
+const buildRows = (layout: number[]) => {
+  let seatCounter = 1;
+  return layout.map((count) =>
+    Array.from({ length: count }, () => {
+      const current = seatCounter;
+      seatCounter += 1;
+      return current;
+    }),
+  );
+};
+
+const getSeatLabel = (seat: number, layout: number[]) => {
+  let counter = 1;
+  for (let rowIndex = 0; rowIndex < layout.length; rowIndex += 1) {
+    const row = layout[rowIndex];
+    for (let colIndex = 0; colIndex < row; colIndex += 1) {
+      if (counter === seat) {
+        return `${String.fromCharCode(65 + rowIndex)}${colIndex + 1}`;
+      }
+      counter += 1;
+    }
+  }
+  return `S${seat}`;
+};
+
+const activeSeatClass = (state: 'booked' | 'personal' | 'available') => {
+  if (state === 'booked') return 'bg-[#ef4444] shadow-[0_4px_0_0_#991b1b] text-white';
+  if (state === 'personal') return 'bg-[#facc15] shadow-[0_4px_0_0_#9f7900] text-black';
+  return 'bg-[#22c55e] shadow-[0_4px_0_0_#166534] text-[#052e16] hover:bg-[#4ade80]';
+};
+
+const DriverImageBubble: React.FC<{
+  src?: string;
+  size?: string;
+  borderClass?: string;
+}> = ({ src, size = 'h-10 w-10', borderClass = 'border-secondary' }) => (
+  <div className={`flex items-center justify-center overflow-hidden rounded-full border-2 ${borderClass} ${size} bg-night-surface-highest`}>
+    {src ? (
+      <img alt="Driver" className="h-full w-full object-cover" src={src} />
+    ) : (
+      <span className="material-symbols-outlined text-white">person</span>
+    )}
+  </div>
+);
+
+export const OwnerDashboard: React.FC = () => {
+  const { user, trips, rideOffers, notifications, updateTripStatus, logout, publishRide, deleteRide, toggleSeatBlock, clearNotifications, updateUserProfile } = useApp();
+  const [view, setView] = useState<OwnerView>('home');
+  const [rideTab, setRideTab] = useState<RideTab>('upcoming');
+  const [selectedOfferId, setSelectedOfferId] = useState<number | null>(null);
+  const [draftBlockedSeats, setDraftBlockedSeats] = useState<number[]>([]);
+  const [showPublishModal, setShowPublishModal] = useState(false);
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
+  const [saveState, setSaveState] = useState<'idle' | 'dirty' | 'saved' | 'unchanged'>('idle');
+  const [dashboardRouteFilter, setDashboardRouteFilter] = useState('All Routes');
+  const [editName, setEditName] = useState(user?.name || '');
+  const [editMobile, setEditMobile] = useState(user?.mobile || '');
+  const [editVehicleNo, setEditVehicleNo] = useState(user?.vehicleNo || '');
+  const [editVehicleType, setEditVehicleType] = useState(user?.vehicleType || VEHICLES[0].type);
+  const [editVehicleImage, setEditVehicleImage] = useState(user?.vehicleImage || user?.avatar || '');
+  const [clock, setClock] = useState(() => Date.now());
+  const [publishDraft, setPublishDraft] = useState<PublishDraft>(() => getNextFuturePublishDraft());
+  const driverImage = user?.vehicleImage || user?.avatar;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const myRideOffers = useMemo(
+    () =>
+      rideOffers
+        .filter((offer) => offer.driverId === user?.mobile)
+        .sort((left, right) => parseDeparture(left.date, left.time).getTime() - parseDeparture(right.date, right.time).getTime()),
+    [rideOffers, user?.mobile],
+  );
+
+  const marketplaceRideOffers = useMemo(
+    () =>
+      [...rideOffers]
+        .filter((offer) => parseDeparture(offer.date, offer.time).getTime() >= clock)
+        .sort((left, right) => parseDeparture(left.date, left.time).getTime() - parseDeparture(right.date, right.time).getTime()),
+    [clock, rideOffers],
+  );
+
+  const myTrips = useMemo(() => trips.filter((trip) => trip.driverName === user?.name), [trips, user?.name]);
+  const liveTrips = useMemo(() => myTrips.filter((trip) => trip.status !== 'COMPLETED' && trip.status !== 'CANCELLED'), [myTrips]);
+  const completedTrips = useMemo(() => myTrips.filter((trip) => trip.status === 'COMPLETED'), [myTrips]);
+  const archivedTrips = useMemo(
+    () =>
+      [...myTrips]
+        .filter((trip) => trip.status === 'COMPLETED' || trip.status === 'CANCELLED')
+        .sort((left, right) => parseDeparture(right.date, '11:59 PM').getTime() - parseDeparture(left.date, '11:59 PM').getTime()),
+    [myTrips],
+  );
+  const driverRatingMap = useMemo(() => {
+    const aggregates = new Map<string, { sum: number; count: number }>();
+
+    trips.forEach((trip) => {
+      if (trip.status !== 'COMPLETED' || typeof trip.userRating !== 'number' || trip.userRating < 1) {
+        return;
+      }
+
+      const current = aggregates.get(trip.driverName) || { sum: 0, count: 0 };
+      aggregates.set(trip.driverName, {
+        sum: current.sum + trip.userRating,
+        count: current.count + 1,
+      });
+    });
+
+    return new Map(
+      Array.from(aggregates.entries()).map(([driverName, summary]) => [
+        driverName,
+        {
+          average: Number((summary.sum / summary.count).toFixed(1)),
+          count: summary.count,
+        },
+      ]),
+    );
+  }, [trips]);
+
+  const ownerNotifications = useMemo(
+    () =>
+      notifications.filter(
+        (item) => item.audience === 'all' || (item.audience === 'owner' && (!item.userMobile || item.userMobile === user?.mobile)),
+      ),
+    [notifications, user?.mobile],
+  );
+
+  const dashboardRouteCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+
+    marketplaceRideOffers.forEach((offer) => {
+      const key = `${offer.from} → ${offer.to}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+
+    return ['All Routes', ...Array.from(counts.keys())];
+  }, [marketplaceRideOffers]);
+
+  const dashboardRouteCountMap = useMemo(() => {
+    const counts = new Map<string, number>();
+
+    marketplaceRideOffers.forEach((offer) => {
+      const key = `${offer.from} → ${offer.to}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+
+    return counts;
+  }, [marketplaceRideOffers]);
+
+  const dashboardVisibleOffers = useMemo(() => {
+    if (dashboardRouteFilter === 'All Routes') {
+      return marketplaceRideOffers;
+    }
+
+    return marketplaceRideOffers.filter((offer) => `${offer.from} → ${offer.to}` === dashboardRouteFilter);
+  }, [dashboardRouteFilter, marketplaceRideOffers]);
+
+  const activeMyRideOffers = useMemo(
+    () => myRideOffers.filter((offer) => parseDeparture(offer.date, offer.time).getTime() >= clock),
+    [clock, myRideOffers],
+  );
+
+  const upcomingOffer = useMemo(
+    () => activeMyRideOffers[0] || myRideOffers[0] || null,
+    [activeMyRideOffers, myRideOffers],
+  );
+
+  useEffect(() => {
+    if (selectedOfferId && !myRideOffers.some((offer) => offer.id === selectedOfferId)) {
+      setSelectedOfferId(null);
+    }
+  }, [myRideOffers, selectedOfferId]);
+
+  const selectedOffer = useMemo(() => myRideOffers.find((offer) => offer.id === selectedOfferId) || null, [myRideOffers, selectedOfferId]);
+
+  const selectedVehicle = useMemo(
+    () => VEHICLES.find((vehicle) => vehicle.type === selectedOffer?.vehicleType) || VEHICLES[0],
+    [selectedOffer?.vehicleType],
+  );
+
+  useEffect(() => {
+    setEditName(user?.name || '');
+    setEditMobile(user?.mobile || '');
+    setEditVehicleNo(user?.vehicleNo || '');
+    setEditVehicleType(user?.vehicleType || VEHICLES[0].type);
+    setEditVehicleImage(user?.vehicleImage || user?.avatar || '');
+  }, [user?.avatar, user?.mobile, user?.name, user?.vehicleImage, user?.vehicleNo, user?.vehicleType]);
+
+  useEffect(() => {
+    setDraftBlockedSeats(selectedOffer?.blockedSeats || []);
+    setSaveState('idle');
+  }, [selectedOffer?.blockedSeats, selectedOffer?.id]);
+
+  const visibleRideOffers = useMemo(() => {
+    return myRideOffers.filter((offer) => {
+      const isUpcoming = parseDeparture(offer.date, offer.time).getTime() >= clock;
+      if (rideTab === 'upcoming') return isUpcoming;
+      if (rideTab === 'past') return false;
+      return true;
+    });
+  }, [clock, myRideOffers, rideTab]);
+
+  useEffect(() => {
+    if (view !== 'trips' || rideTab === 'past') {
+      return;
+    }
+
+    const defaultOffer = visibleRideOffers.find((offer) => parseDeparture(offer.date, offer.time).getTime() >= clock) || null;
+    const selectedVisible = visibleRideOffers.some(
+      (offer) => offer.id === selectedOfferId && parseDeparture(offer.date, offer.time).getTime() >= clock,
+    );
+
+    if (!defaultOffer) {
+      return;
+    }
+
+    if (!selectedVisible) {
+      setSelectedOfferId(defaultOffer.id);
+    }
+  }, [clock, rideTab, selectedOfferId, view, visibleRideOffers]);
+
+  const myRatingSummary = user?.name ? driverRatingMap.get(user.name) : undefined;
+  const averageRatingValue = useMemo(() => {
+    if (myRatingSummary) {
+      return myRatingSummary.average;
+    }
+
+    if (myRideOffers.length === 0) return 5.0;
+    return Number((myRideOffers.reduce((sum, offer) => sum + offer.rating, 0) / myRideOffers.length).toFixed(1));
+  }, [myRatingSummary, myRideOffers]);
+  const averageRatingLabel = myRatingSummary || myRideOffers.length > 0 ? averageRatingValue.toFixed(1) : 'NEW';
+  const reviewCount = myRatingSummary?.count || 0;
+
+  const totalFilledSeats = useMemo(
+    () => myRideOffers.reduce((sum, offer) => sum + offer.bookedSeats.length, 0),
+    [myRideOffers],
+  );
+
+  const getDriverRating = (driverName: string, fallback: number) => {
+    const summary = driverRatingMap.get(driverName);
+    return {
+      average: summary?.average ?? fallback,
+      count: summary?.count ?? 0,
+    };
+  };
+
+  const nextTripAction = (status: string) => {
+    if (status === 'BOOKED') return { label: 'Start Journey', next: 'EN_ROUTE' as const };
+    if (status === 'EN_ROUTE') return { label: 'Mark Arrived', next: 'ARRIVED' as const };
+    if (status === 'ARRIVED') return { label: 'Complete Trip', next: 'COMPLETED' as const };
+    return null;
+  };
+
+  const openPublishModal = () => {
+    setPublishDraft((current) => {
+      const departure = parseDeparture(current.date, current.time);
+      return departure.getTime() > Date.now() ? current : getNextFuturePublishDraft(current.from, current.to);
+    });
+    setShowPublishModal(true);
+  };
+
+  const handlePublish = async () => {
+    if (publishDraft.from === publishDraft.to) {
+      alert('Choose a different destination route.');
+      return;
+    }
+
+    if (parseDeparture(publishDraft.date, publishDraft.time).getTime() <= Date.now()) {
+      const nextDraft = getNextFuturePublishDraft(publishDraft.from, publishDraft.to);
+      setPublishDraft(nextDraft);
+      alert('Choose a future departure time. Past departures do not appear in the passenger marketplace.');
+      return;
+    }
+
+    const newOffer = await publishRide({
+      vehicleNo: user?.vehicleNo || '',
+      vehicleType: user?.vehicleType || selectedVehicle.type,
+      from: publishDraft.from,
+      to: publishDraft.to,
+      date: publishDraft.date,
+      time: publishDraft.time,
+      totalSeats: VEHICLES.find((vehicle) => vehicle.type === (user?.vehicleType || selectedVehicle.type))?.seats || 6,
+    });
+
+    if (!newOffer) {
+      alert('This ride could not be published to the live marketplace. Please try again.');
+      return;
+    }
+
+    setRideTab('upcoming');
+    setSelectedOfferId(newOffer?.id || null);
+    setShowPublishModal(false);
+    setView('trips');
+  };
+
+  const toggleDraftSeat = (seat: number) => {
+    if (!selectedOffer || selectedOffer.bookedSeats.includes(seat)) return;
+
+    setDraftBlockedSeats((current) =>
+      current.includes(seat) ? current.filter((item) => item !== seat) : [...current, seat].sort((left, right) => left - right),
+    );
+    setSaveState('dirty');
+  };
+
+  const saveSeatChanges = () => {
+    if (!selectedOffer) return;
+
+    const currentBlocked = new Set(selectedOffer.blockedSeats);
+    const nextBlocked = new Set(draftBlockedSeats);
+    const changedSeats = Array.from(new Set([...currentBlocked, ...nextBlocked])).filter(
+      (seat) => currentBlocked.has(seat) !== nextBlocked.has(seat),
+    );
+
+    if (changedSeats.length === 0) {
+      setSaveState('unchanged');
+      return;
+    }
+
+    changedSeats.forEach((seat) => toggleSeatBlock(selectedOffer.id, seat));
+    setSaveState('saved');
+  };
+
+  const loadVehicleImage = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) {
+      return;
+    }
+
+    if (!file.type.startsWith('image/')) {
+      alert('Please choose an image file.');
+      event.target.value = '';
+      return;
+    }
+
+    try {
+      setEditVehicleImage(await fileToDataUrl(file));
+    } catch {
+      alert('That image could not be loaded. Please try another one.');
+    } finally {
+      event.target.value = '';
+    }
+  };
+
+  const saveDriverProfile = async () => {
+    const name = editName.trim();
+    const mobile = editMobile.trim();
+    const vehicleNo = editVehicleNo.trim().toUpperCase();
+
+    if (!name || mobile.length < 10 || !vehicleNo) {
+      alert('Enter your driver name, a valid mobile number, and vehicle plate.');
+      return;
+    }
+
+    const result = await updateUserProfile({
+      name,
+      mobile,
+      vehicleNo,
+      vehicleType: editVehicleType,
+      vehicleImage: editVehicleImage || undefined,
+      avatar: editVehicleImage || undefined,
+    });
+    if (!result.ok) {
+      alert(result.error || 'Driver details could not be saved right now.');
+      return;
+    }
+    setView('profile');
+  };
+
+  const handleDeleteRide = (offer: RideOffer) => {
+    const activeBookings = trips.filter(
+      (trip) => trip.offerId === offer.id && trip.status !== 'COMPLETED' && trip.status !== 'CANCELLED',
+    ).length;
+    const confirmed =
+      typeof window === 'undefined'
+        ? true
+        : window.confirm(
+            `Delete ${offer.from} to ${offer.to} on ${formatDate(offer.date)} at ${offer.time}?${
+              activeBookings > 0 ? ` This will cancel ${activeBookings} active booking${activeBookings === 1 ? '' : 's'}.` : ''
+            }`,
+          );
+
+    if (!confirmed) {
+      return;
+    }
+
+    const deleted = deleteRide(offer.id);
+    if (deleted && selectedOfferId === offer.id) {
+      setSelectedOfferId(null);
+    }
+  };
+
+  const seatRows = buildRows(selectedVehicle.layout);
+
+  const Header = () => (
+    <header className="fixed top-0 z-50 w-full bg-night-bg px-6 py-4">
+      <div className="mx-auto flex max-w-6xl items-center justify-between">
         <div className="flex items-center gap-4">
-          <button onClick={() => setIsMenuOpen(true)} className="p-2 bg-white/10 rounded-lg hover:bg-white/20 transition">
-            <Menu className="text-white" size={24} />
-          </button>
-          <div className="flex items-center gap-3">
-            <div className="relative group cursor-pointer" onClick={() => document.getElementById('profile-upload')?.click()}>
-              <div className="w-12 h-12 bg-gray-200 rounded-full flex items-center justify-center overflow-hidden border-2 border-white/30 shadow-md">
-                <img src={user?.profileImage || "https://cdn-icons-png.flaticon.com/512/3135/3135715.png"} alt="Driver" className="w-full h-full object-cover" />
-              </div>
-              <div className="absolute inset-0 bg-black/50 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                <Edit size={16} className="text-white" />
-              </div>
-              <input type="file" id="profile-upload" className="hidden" accept="image/*" onChange={handleProfileImageUpload} />
-            </div>
-            <div>
-              <div className="flex items-baseline gap-2">
-                <h1 className="font-bold text-xl drop-shadow-md leading-none text-white">{user?.name}</h1>
-                <p className="text-sm text-gray-300 font-medium">{user?.vehicleNo}</p>
-              </div>
-              <div className="mt-1 bg-yellow-500/20 text-yellow-300 text-[10px] px-2 py-0.5 rounded-full inline-block border border-yellow-500/50">
-                v2.1 TAXI Optimized
-              </div>
-            </div>
-          </div>
+          {view === 'home' ? (
+            <>
+              <button
+                onClick={() => setShowMobileFilters(true)}
+                className="material-symbols-outlined text-white transition-transform active:scale-95 lg:hidden"
+                aria-label="Open route filters"
+              >
+                menu
+              </button>
+              <div className="hidden h-6 w-6 lg:block" />
+            </>
+          ) : (
+            <button
+              onClick={openPublishModal}
+              className="material-symbols-outlined text-white active:scale-95 transition-transform"
+              aria-label="Publish new route"
+            >
+              add_circle
+            </button>
+          )}
+          <BrandLockup className="max-w-[172px]" showCaption={false} size="xs" />
         </div>
+        <DriverImageBubble borderClass="border-secondary" src={driverImage} />
       </div>
-      <button
-        onClick={() => {
-          if (user?.verificationStatus === 'verified') {
-            setShowAddRide(true);
-          } else {
-            alert("Please upload your documents in the Profile section to verify your account before posting rides.");
-            setCurrentView('profile');
-          }
-        }}
-        className="bg-[var(--driver-primary)] text-black px-4 py-2 rounded-xl font-bold text-sm shadow-lg hover:scale-105 transition flex items-center gap-2"
-      >
-        <Plus size={18} /> New Ride
-      </button>
+    </header>
+  );
+
+  const RouteFiltersPanel = ({ mobile = false }: { mobile?: boolean }) => (
+    <div className={`rounded-[2rem] bg-[#2f2952] p-6 shadow-[0_8px_0_0_#17142a] ${mobile ? 'h-full rounded-none rounded-r-[2rem]' : ''}`}>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h3 className="font-headline text-2xl font-black text-white">Route Filters</h3>
+          <p className="mt-2 text-sm text-white/65">All drivers can see every active posted ride on this marketplace board.</p>
+        </div>
+        {mobile && (
+          <button
+            onClick={() => setShowMobileFilters(false)}
+            className="material-symbols-outlined rounded-full bg-[#241f43] p-2 text-white/80"
+            aria-label="Close route filters"
+          >
+            close
+          </button>
+        )}
+      </div>
+
+      <div className="mt-6 space-y-3">
+        {dashboardRouteCounts.map((route) => {
+          const count = route === 'All Routes' ? marketplaceRideOffers.length : dashboardRouteCountMap.get(route) || 0;
+          const isActive = route === dashboardRouteFilter;
+
+          return (
+            <button
+              key={route}
+              onClick={() => {
+                setDashboardRouteFilter(route);
+                if (mobile) {
+                  setShowMobileFilters(false);
+                }
+              }}
+              className={`flex w-full items-center justify-between rounded-2xl px-4 py-4 text-left transition-all ${
+                isActive
+                  ? 'bg-[#facc15] text-black shadow-[0_6px_0_0_#9f7900]'
+                  : 'bg-[#241f43] text-white/75 hover:bg-[#2d2850]'
+              }`}
+            >
+              <span className="font-headline text-lg font-bold">{route}</span>
+              <span className={`text-sm font-bold ${isActive ? 'text-black/70' : 'text-white/40'}`}>({count})</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 
-  // New Flight-Style Marketplace View
-  const MarketplaceView = () => {
-    const [selectedRouteFilter, setSelectedRouteFilter] = useState<string | null>(null);
+  const DriverCommandPanel = () => (
+    <section className="relative mb-8 overflow-hidden rounded-[2.6rem] border border-white/5 bg-[#1f1a3a] p-5 shadow-[0_12px_0_0_#100f19] sm:p-8">
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(14,189,252,0.12),transparent_30%),radial-gradient(circle_at_bottom_right,rgba(250,204,21,0.08),transparent_28%)]" />
 
-    const uniqueRoutes = useMemo(() => {
-      const routes = new Set<string>();
-      availableRides.forEach(offer => {
-        routes.add(`${offer.from}-${offer.to}`);
-      });
-      return Array.from(routes);
-    }, [availableRides]);
+      <div className="relative">
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="rounded-[2rem] border border-white/6 bg-[#29224b] p-5 shadow-[0_8px_0_0_#17142a]">
+            <div className="flex items-start gap-4">
+              <DriverImageBubble borderClass="border-[#facc15]" size="h-20 w-20" src={driverImage} />
+              <div className="min-w-0 flex-1">
+                <p className="font-label text-[11px] uppercase tracking-[0.28em] text-[#0ebdfc]">COMMAND CENTER</p>
+                <h2 className="mt-2 truncate font-headline text-4xl font-black tracking-tight text-white">{user?.name || 'Driver'}</h2>
+                <div className="mt-3 inline-flex max-w-full items-center rounded-full border border-[#facc15]/35 bg-[#342c5a] px-4 py-1 text-xs font-bold text-[#facc15]">
+                  V2.1 MARKETPLACE READY
+                </div>
+              </div>
+            </div>
 
-    const filteredRides = useMemo(() => {
-      if (!selectedRouteFilter) return availableRides;
-      const [from, to] = selectedRouteFilter.split('-');
-      return availableRides.filter(r => r.from === from && r.to === to);
-    }, [selectedRouteFilter, availableRides]);
-
-    return (
-      <div className="px-4 pb-24 h-full flex flex-col md:flex-row gap-6">
-        {/* Left Sidebar Filter */}
-        <div className="hidden md:block w-64 shrink-0 space-y-6">
-          <div className="bg-[var(--driver-card)] p-5 rounded-2xl border border-gray-800">
-            <h3 className="text-white font-bold mb-4 uppercase text-sm tracking-wider">Route Filters</h3>
-            <div className="space-y-2">
+            <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               <button
-                onClick={() => setSelectedRouteFilter(null)}
-                className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition ${!selectedRouteFilter ? 'bg-[var(--driver-primary)] text-black font-bold' : 'text-gray-400 hover:bg-gray-800'}`}
+                onClick={openPublishModal}
+                className="flex min-h-[64px] items-center justify-center gap-2 rounded-[1.4rem] bg-[#facc15] px-5 py-4 font-headline text-lg font-bold text-black shadow-[0_6px_0_0_#9f7900] transition-all active:translate-y-1 active:shadow-[0_3px_0_0_#9f7900]"
               >
-                All Routes
+                <span className="material-symbols-outlined">add</span>
+                New Ride
               </button>
-              {uniqueRoutes.map(route => {
-                const count = availableRides.filter(r => `${r.from}-${r.to}` === route).length;
+              <div className="flex min-h-[64px] items-center gap-3 rounded-[1.4rem] border border-[#0ebdfc]/20 bg-[#16253c] px-5 py-4 text-sm text-[#d7f5ff]">
+                <span className="material-symbols-outlined text-[#0ebdfc]" style={{ fontVariationSettings: "'FILL' 1" }}>
+                  verified
+                </span>
+                <div>
+                  <p className="font-semibold text-white">System Active</p>
+                  <p className="text-xs text-[#9cdaf0]">Marketplace online</p>
+                </div>
+              </div>
+            <div className="flex min-h-[64px] items-center gap-3 rounded-[1.4rem] border border-white/10 bg-[#2b2649] px-5 py-4 text-sm text-white/80 sm:col-span-2 xl:col-span-1">
+              <span className="material-symbols-outlined text-[#9B5DE5]" style={{ fontVariationSettings: "'FILL' 1" }}>
+                route
+              </span>
+              <div>
+                <p className="font-semibold text-white">{marketplaceRideOffers.length} live rides</p>
+                <p className="text-xs text-white/45">Past departures close automatically</p>
+              </div>
+            </div>
+            </div>
+          </div>
+
+          <div className="rounded-[2rem] border border-white/6 bg-[#29224b] p-5 shadow-[0_8px_0_0_#17142a]">
+            <p className="font-label text-[11px] uppercase tracking-[0.28em] text-[#0ebdfc]">CURRENT VEHICLE</p>
+            <div className="mt-4 flex items-center gap-4">
+              <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-[1.5rem] border border-white/10 bg-[#373252]">
+                {driverImage ? (
+                  <img alt={user?.vehicleNo || 'Vehicle'} className="h-full w-full object-cover" src={driverImage} />
+                ) : (
+                  <span className="material-symbols-outlined text-5xl text-white/45">directions_car</span>
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="truncate font-headline text-3xl font-black text-white">{user?.vehicleNo || 'NO PLATE'}</p>
+                <p className="mt-1 text-sm text-white/65">{user?.vehicleType || 'Vehicle profile pending'}</p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center gap-2 rounded-full bg-[#1c3c2e] px-3 py-1 text-[11px] font-bold uppercase tracking-[0.2em] text-[#4ade80]">
+                    <span className="h-2 w-2 rounded-full bg-[#4ade80]" />
+                    Driver Ready
+                  </div>
+                  <div className="inline-flex items-center gap-1 rounded-full bg-[#1f1a3a] px-3 py-1 text-[11px] font-bold uppercase tracking-[0.18em] text-[#FEE440]">
+                    <span className="material-symbols-outlined text-sm" style={{ fontVariationSettings: "'FILL' 1" }}>
+                      star
+                    </span>
+                    {averageRatingLabel}
+                  </div>
+                </div>
+                <p className="mt-2 text-xs text-white/45">
+                  {reviewCount > 0 ? `${reviewCount} passenger review${reviewCount === 1 ? '' : 's'}` : 'Waiting for first passenger feedback'}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-5 grid gap-3 grid-cols-3">
+          <div className="rounded-[1.5rem] border border-white/6 bg-[#2f2952] p-4 shadow-[0_6px_0_0_#17142a]">
+            <p className="text-[10px] uppercase tracking-[0.24em] text-white/50">My Active</p>
+            <p className="mt-2 font-headline text-3xl font-black text-white sm:text-4xl">{activeMyRideOffers.length}</p>
+          </div>
+          <div className="rounded-[1.5rem] border border-white/6 bg-[#2f2952] p-4 shadow-[0_6px_0_0_#17142a]">
+            <p className="text-[10px] uppercase tracking-[0.24em] text-white/50">Rating</p>
+            <p className="mt-2 font-headline text-3xl font-black text-[#0ebdfc] sm:text-4xl">{averageRatingLabel}</p>
+          </div>
+          <div className="rounded-[1.5rem] border border-white/6 bg-[#2f2952] p-4 shadow-[0_6px_0_0_#17142a]">
+            <p className="text-[10px] uppercase tracking-[0.24em] text-white/50">Booked</p>
+            <p className="mt-2 font-headline text-3xl font-black text-[#4ade80] sm:text-4xl">{totalFilledSeats}</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+
+  const DashboardView = () => (
+    <div className="min-h-screen bg-night-bg text-white pb-32">
+      <Header />
+      <main className="mx-auto max-w-6xl px-5 pb-32 pt-24 sm:px-6">
+        <section className="grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
+          <aside className="hidden lg:block">
+            <RouteFiltersPanel />
+          </aside>
+
+          <div>
+            <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <h3 className="font-headline text-3xl font-black text-white">Available Rides</h3>
+                <p className="text-sm text-white/65">Only active upcoming rides</p>
+              </div>
+              <div className="text-sm text-white/55">
+                {dashboardVisibleOffers.length} rides visible • {new Set(marketplaceRideOffers.map((offer) => offer.driverId)).size} drivers live
+              </div>
+            </div>
+
+            <div className="mb-4 flex items-center justify-between gap-3 rounded-[1.6rem] bg-[#1f1a3a] p-4 shadow-[0_6px_0_0_#100f19] lg:hidden">
+              <div>
+                <p className="text-xs uppercase tracking-[0.24em] text-white/45">Active Route Filter</p>
+                <p className="mt-1 font-headline text-xl font-bold text-white">{dashboardRouteFilter}</p>
+              </div>
+              <button
+                onClick={() => setShowMobileFilters(true)}
+                className="flex items-center gap-2 rounded-full bg-[#facc15] px-4 py-3 font-headline text-sm font-bold text-black shadow-[0_6px_0_0_#9f7900] active:translate-y-1 active:shadow-[0_3px_0_0_#9f7900]"
+              >
+                <span className="material-symbols-outlined text-base">tune</span>
+                Filters
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              {dashboardVisibleOffers.map((offer) => {
+                const routeKey = `${offer.from} → ${offer.to}`;
+                const meta = getRouteMeta(offer.from, offer.to);
+                const seatsBooked = offer.bookedSeats.length;
+                const bookableSeats = getBookableSeatCount(offer);
+                const isMine = offer.driverId === user?.mobile;
+                const rating = getDriverRating(offer.driverName, offer.rating);
+                const driverCardImage = offer.driverImage || (isMine ? driverImage : undefined);
+                const driverMobile = /^\d{10}$/.test(offer.driverId) ? offer.driverId : 'Listed driver';
+
                 return (
-                  <button
-                    key={route}
-                    onClick={() => setSelectedRouteFilter(route)}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition flex justify-between items-center ${selectedRouteFilter === route ? 'bg-[var(--driver-primary)] text-black font-bold' : 'text-gray-400 hover:bg-gray-800'}`}
-                  >
-                    <span>{route.replace('-', ' \u2192 ')}</span>
-                    <span className="text-xs opacity-70">({count})</span>
-                  </button>
+                  <div key={offer.id} className="rounded-[2rem] bg-[#2f2952] p-5 shadow-[0_8px_0_0_#17142a]">
+                    <div className="flex flex-col gap-5 xl:flex-row xl:items-center">
+                      <div className="flex min-w-[110px] shrink-0 items-start gap-3 xl:block xl:text-center">
+                        <div className="font-headline text-4xl font-black text-white">{offer.time.split(' ')[0]}</div>
+                        <div className="text-sm font-bold uppercase tracking-[0.22em] text-white/45">{offer.time.split(' ')[1]}</div>
+                        <div className="text-sm font-bold text-white/45 xl:mt-1">{new Date(`${offer.date}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</div>
+                      </div>
+
+                      <div className="min-w-0 flex-1 rounded-[1.6rem] border border-white/5 bg-[#343056] px-5 py-4">
+                        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-3">
+                              <h4 className="font-headline text-2xl font-black text-white">
+                                {offer.from} <span className="text-white/35">→</span> {offer.to}
+                              </h4>
+                              <span className="rounded-full border border-white/10 bg-[#241f43] px-3 py-1 text-[11px] font-bold uppercase tracking-[0.22em] text-[#0ebdfc]">
+                                {routeKey}
+                              </span>
+                              {isMine && (
+                                <span className="rounded-full bg-[#9B5DE5] px-3 py-1 text-[11px] font-bold uppercase tracking-[0.22em] text-white">
+                                  My Ride
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-white/70">
+                              <DriverImageBubble borderClass={isMine ? 'border-[#facc15]' : 'border-white/10'} size="h-12 w-12" src={driverCardImage} />
+                              <span className="font-headline text-lg font-bold text-white">{offer.driverName.toUpperCase()}</span>
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[#1f1a3a] px-3 py-1 text-[11px] font-bold text-[#FEE440]">
+                                <span className="material-symbols-outlined text-sm" style={{ fontVariationSettings: "'FILL' 1" }}>
+                                  star
+                                </span>
+                                {rating.average.toFixed(1)}
+                              </span>
+                              <span className="text-white/40">{rating.count > 0 ? `${rating.count} review${rating.count === 1 ? '' : 's'}` : 'No feedback yet'}</span>
+                              <span>{offer.vehicleNo}</span>
+                              <span>{driverMobile}</span>
+                              <span>{offer.vehicleType}</span>
+                            </div>
+
+                            <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-white/55">
+                              <span className="flex items-center gap-1">
+                                <span className="material-symbols-outlined text-base text-[#facc15]">calendar_today</span>
+                                {formatDate(offer.date)}
+                              </span>
+                              <span>{meta.distance}</span>
+                              <span>{meta.weather}</span>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-end gap-5 xl:items-center">
+                            <div className="text-right">
+                              <p className="text-xs uppercase tracking-[0.22em] text-white/45">Booked</p>
+                              <div className="mt-1 flex items-end justify-end gap-1">
+                                <span className="font-headline text-4xl font-black text-[#4ade80]">{seatsBooked}</span>
+                                <span className="pb-1 text-lg text-white/40">/{bookableSeats}</span>
+                              </div>
+                              <p className="mt-1 text-[10px] uppercase tracking-[0.2em] text-white/35">bookable</p>
+                            </div>
+
+                            {isMine && (
+                              <div className="flex flex-col gap-3 sm:flex-row">
+                                <button
+                                  onClick={() => {
+                                    setSelectedOfferId(offer.id);
+                                    setView('trips');
+                                  }}
+                                  className="rounded-full bg-[#f15bb5] px-5 py-3 font-headline text-sm font-bold text-[#2a0920] shadow-[0_6px_0_0_#8f2f6b] transition-all active:translate-y-1 active:shadow-[0_3px_0_0_#8f2f6b]"
+                                >
+                                  Manage Ride
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteRide(offer)}
+                                  className="rounded-full bg-[#ef4444] px-5 py-3 font-headline text-sm font-bold text-white shadow-[0_6px_0_0_#991b1b] transition-all active:translate-y-1 active:shadow-[0_3px_0_0_#991b1b]"
+                                >
+                                  Delete Ride
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 );
               })}
+
+              {dashboardVisibleOffers.length === 0 && (
+                <div className="rounded-[2rem] border border-dashed border-white/10 bg-[#1a1730] p-10 text-center shadow-[0_8px_0_0_#17142a]">
+                  <h4 className="font-headline text-2xl font-bold text-white">No rides under this route yet</h4>
+                  <p className="mt-2 text-sm text-white/60">Switch the filter or publish a new route to bring it live on the board.</p>
+                </div>
+              )}
             </div>
           </div>
-        </div>
+        </section>
+      </main>
+    </div>
+  );
 
-        {/* Mobile Filter (Horizontal Scroll) */}
-        <div className="md:hidden flex overflow-x-auto gap-2 pb-2 no-scrollbar">
-          <button
-            onClick={() => setSelectedRouteFilter(null)}
-            className={`shrink-0 px-4 py-2 rounded-full text-xs font-bold transition ${!selectedRouteFilter ? 'bg-[var(--driver-primary)] text-black' : 'bg-gray-800 text-gray-400 border border-gray-700'}`}
-          >
-            All Routes
-          </button>
-          {uniqueRoutes.map(route => (
-            <button
-              key={route}
-              onClick={() => setSelectedRouteFilter(route)}
-              className={`shrink-0 px-4 py-2 rounded-full text-xs font-bold transition ${selectedRouteFilter === route ? 'bg-[var(--driver-primary)] text-black' : 'bg-gray-800 text-gray-400 border border-gray-700'}`}
-            >
-              {route.replace('-', ' \u2192 ')}
-            </button>
-          ))}
-        </div>
+  const OccupancyManagerPanel = () => {
+    if (!selectedOffer || isOfferPast(selectedOffer)) {
+      return null;
+    }
 
-        {/* Main Content - Ride List */}
-        <div className="flex-1">
-          <div className="mb-4">
-            <h2 className="text-xl font-bold text-white">Available Rides</h2>
-            <p className="text-gray-400 text-sm">{selectedRouteFilter ? `Showing rides for ${selectedRouteFilter.replace('-', ' \u2192 ')}` : 'All posted rides'}</p>
-          </div>
-
-          <div className="space-y-4">
-            {(selectedRouteFilter ? filteredRides : availableRides).length === 0 ? (
-              <div className="text-center py-12 px-8 bg-[var(--driver-card)] rounded-3xl border border-gray-800 opacity-50">
-                <MapPin size={32} className="text-gray-600 mx-auto mb-2" />
-                <p className="text-gray-500 text-sm">No active rides found for this route.</p>
-              </div>
-            ) : (selectedRouteFilter ? filteredRides : availableRides).map(offer => (
-              <div key={offer.id} className="bg-[var(--driver-card)] rounded-2xl p-0 border border-gray-800 overflow-hidden hover:border-gray-600 transition shadow-lg">
-                <div className="p-5 flex flex-col md:flex-row gap-4 justify-between items-center relative">
-                  <div className="flex items-center gap-6 w-full md:w-auto">
-                    <div className="text-center min-w-[60px]">
-                      <p className="text-lg font-black text-white">{offer.time.split(' ')[0]}</p>
-                      <p className="text-[10px] text-gray-500 font-bold uppercase">{offer.time.split(' ')[1]}</p>
-                    </div>
-                    <div className="flex-1">
-                      <div className="flex items-center gap-3 mb-1">
-                        <span className="text-sm font-bold text-gray-300">{offer.from}</span>
-                        <div className="h-[2px] w-12 bg-gray-700 flex items-center justify-center relative">
-                          <div className="w-1.5 h-1.5 bg-gray-500 rounded-full absolute -left-0.5"></div>
-                          <div className="w-1.5 h-1.5 bg-gray-500 rounded-full absolute -right-0.5"></div>
-                        </div>
-                        <span className="text-sm font-bold text-white">{offer.to}</span>
-                      </div>
-                      <p className="text-xs text-[var(--driver-primary)] font-medium flex items-center gap-1">
-                        <Calendar size={10} /> {new Date(offer.date).toDateString()}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="w-full md:w-auto flex items-center gap-3 bg-gray-800/30 px-3 py-2 rounded-lg border border-gray-700/50">
-                    <div className="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center text-gray-300">
-                      <User size={14} />
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-white">{offer.vehicleNo}</p>
-                      <p className="text-[10px] text-gray-400">{offer.driverName} \u2022 {offer.vehicleType}</p>
-                    </div>
-                  </div>
-                  <div className="w-full md:w-auto flex items-center justify-between md:justify-end gap-6">
-                    <div className="text-right">
-                      <p className="text-[10px] text-gray-500 uppercase font-bold tracking-wider">Seats</p>
-                      <p className={`text-lg font-black ${offer.totalSeats - offer.bookedSeats.length > 0 ? 'text-green-400' : 'text-red-400'}`}>
-                        {offer.totalSeats - offer.bookedSeats.length} <span className="text-xs text-gray-500 font-medium">/ {offer.totalSeats}</span>
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  };
-
-  const MyRidesView = () => {
-    const postedRides = rideOffers.filter(o => o.driverName === user?.name && o.bookedSeats.length === 0);
-    const bookedRides = rideOffers.filter(o => o.driverName === user?.name && o.bookedSeats.length > 0);
-
-    const getPassengersForOffer = (offerId: string) => {
-      return trips.filter(t => t.offerId === offerId && t.status !== 'CANCELLED');
+    const bookableSeats = getBookableSeatCount(selectedOffer);
+    const useCrystaMatrix = selectedVehicle.seats === 7 && selectedVehicle.layout.join(',') === '1,3,3';
+    const seatStateFor = (seat: number) =>
+      selectedOffer.bookedSeats.includes(seat) ? 'booked' : draftBlockedSeats.includes(seat) ? 'personal' : 'available';
+    const seatLabelTone = (state: 'booked' | 'personal' | 'available') =>
+      state === 'booked' ? 'text-[#ef4444]' : state === 'personal' ? 'text-[#facc15]' : 'text-[#22c55e]';
+    const crystaSeatLabel = (seat: number) => {
+      if (seat === 1) return 'F1';
+      if (seat <= 4) return `M${seat - 1}`;
+      return `B${seat - 4}`;
     };
 
-    const pendingBookedRides = rideOffers.filter(o => {
-      if (o.driverName !== user?.name) return false;
-      const offersTrips = getPassengersForOffer(o.id);
-      const hasBookings = offersTrips.some(t => t.status === 'BOOKED' || t.status === 'WAITING_CONFIRMATION');
-      if (!hasBookings && o.bookedSeats.length === 0) return false;
-      const isStarted = offersTrips.some(t => t.status === 'EN_ROUTE' || t.status === 'ARRIVED' || t.status === 'COMPLETED');
-      return !isStarted;
-    });
+    const renderSeatToggle = (seat: number, label: string, sizeClass = 'h-14 w-14') => {
+      const state = seatStateFor(seat);
 
-    const inProgressTrips = activeTrips.filter(t => t.status === 'EN_ROUTE' || t.status === 'ARRIVED');
+      return (
+        <div key={seat} className="relative flex flex-col items-center">
+          <button
+            onClick={() => toggleDraftSeat(seat)}
+            className={`flex ${sizeClass} items-center justify-center rounded-[1.1rem] transition-all active:scale-95 ${activeSeatClass(state)}`}
+          >
+            <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>
+              {state === 'personal' ? 'work' : state === 'booked' ? 'person' : 'add'}
+            </span>
+          </button>
+          <span className={`mt-2 font-label text-[9px] uppercase tracking-[0.24em] ${seatLabelTone(state)}`}>{label}</span>
+        </div>
+      );
+    };
 
     return (
-      <div className="px-6 animate-in slide-in-from-right duration-300 pb-24">
-        <h2 className="font-bold text-[var(--driver-text)] mb-4 flex items-center gap-2 text-sm uppercase tracking-wide">
-          <Calendar size={18} className="text-[var(--driver-primary)]" /> My Rides
-        </h2>
+      <div className="mt-6 rounded-[1.8rem] border border-white/6 bg-night-surface-high p-5 shadow-[0_6px_0_0_#17142a]">
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h4 className="font-headline text-2xl font-bold text-white">Occupancy Manager</h4>
+            <p className="text-sm text-night-text-muted">Block personal seats only for this posted ride.</p>
+          </div>
+          <span className="rounded-full bg-[#241f43] px-4 py-2 text-[11px] font-bold uppercase tracking-[0.24em] text-[#0ebdfc]">
+            {selectedOffer.vehicleType} • {bookableSeats} bookable seats
+          </span>
+        </div>
 
-        <div className="flex p-1 bg-black/20 rounded-xl mb-6 overflow-x-auto no-scrollbar">
-          {['posted', 'completed'].map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab as any)}
-              className={`flex-1 py-2 px-4 rounded-lg text-xs font-bold capitalize whitespace-nowrap transition-all ${activeTab === tab
-                ? 'bg-[var(--driver-primary)] text-black shadow-lg'
-                : 'text-gray-400 hover:text-white'
-                }`}
-            >
-              {tab}
-            </button>
+        <div className="mb-5 grid grid-cols-3 gap-3">
+          {[
+            { label: 'Booked', color: 'bg-[#ef4444]' },
+            { label: 'Personal', color: 'bg-[#facc15]' },
+            { label: 'Available', color: 'bg-[#22c55e]' },
+          ].map((item) => (
+            <div key={item.label} className="rounded-xl bg-night-surface-low p-3 text-center">
+              <div className={`mx-auto mb-2 h-5 w-5 rounded-full ${item.color}`} />
+              <span className="font-label text-[9px] uppercase tracking-wider text-night-text-muted">{item.label}</span>
+            </div>
           ))}
         </div>
 
-        {activeTab === 'posted' && (
-          <div className="space-y-6">
-            <h3 className="text-gray-400 text-sm font-bold uppercase mb-2">My Active Rides</h3>
-            {[...postedRides, ...pendingBookedRides, ...inProgressTrips].length === 0 ? (
-              <div className="text-center py-12 bg-[var(--driver-card)] rounded-2xl border border-gray-800">
-                <p className="text-gray-400 text-base">No active rides.</p>
-              </div>
-            ) : (
-              <div className="space-y-8">
-                {[...inProgressTrips, ...pendingBookedRides, ...postedRides]
-                  .filter((ride, index, self) => index === self.findIndex((t) => t.id === ride.id))
-                  .map(ride => {
-                    let offer: any = ride;
-                    if ((ride as any).passengerId) {
-                      const parentOffer = rideOffers.find(o => o.id === (ride as any).offerId);
-                      if (parentOffer) offer = parentOffer;
-                    }
+        <div className="rounded-[2rem] bg-night-surface-low p-4">
+          {useCrystaMatrix ? (
+            <div className="mx-auto max-w-[340px] rounded-[2.2rem] border border-white/5 bg-[#151517] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+              <div className="mb-5 grid grid-cols-2 gap-4">
+                <div className="rounded-[1.5rem] border border-white/5 bg-[#1d1d22] px-4 py-3">
+                  <div className="mb-3 text-center font-label text-[10px] uppercase tracking-[0.24em] text-white/45">Front Cabin</div>
+                  <div className="flex justify-center">{renderSeatToggle(1, crystaSeatLabel(1))}</div>
+                </div>
 
-                    const passengers = getPassengersForOffer(offer.id);
-                    const isEnRoute = passengers.some(t => t.status === 'EN_ROUTE');
-                    const isArrived = passengers.some(t => t.status === 'ARRIVED');
-
-                    return (
-                      <div key={offer.id} className="bg-[var(--driver-card)] rounded-3xl shadow-lg p-6 border border-gray-800 relative overflow-hidden">
-                        <div className={`absolute top-0 left-0 w-2 h-full ${isEnRoute ? 'bg-orange-500' : isArrived ? 'bg-green-500' : 'bg-blue-500'}`}></div>
-
-                        <div className="flex justify-between items-start mb-6 pl-2">
-                          <div>
-                            <div className="mb-2">
-                              {isEnRoute ? <span className="bg-orange-900/40 text-orange-300 px-3 py-1 rounded-lg text-xs font-bold uppercase tracking-wider">In Progress</span> :
-                                isArrived ? <span className="bg-green-900/40 text-green-300 px-3 py-1 rounded-lg text-xs font-bold uppercase tracking-wider">Arrived</span> :
-                                  passengers.length > 0 ? <span className="bg-green-900/40 text-green-300 px-3 py-1 rounded-lg text-xs font-bold uppercase tracking-wider">Active ({passengers.length} Booked)</span> :
-                                    <span className="bg-blue-900/40 text-blue-300 px-3 py-1 rounded-lg text-xs font-bold uppercase tracking-wider">Open</span>
-                              }
-                            </div>
-                            <h3 className="font-bold text-white text-3xl mb-2">{offer.from} \u2192 {offer.to}</h3>
-                            <p className="text-base text-gray-300">{new Date(offer.date).toDateString()} \u2022 {offer.time}</p>
-                          </div>
-                          <div className="text-right">
-                            <button onClick={() => { setEditingRide(offer); setShowEditRide(true); }} className="text-xs bg-gray-700 px-4 py-2 rounded-xl text-white mt-3 hover:bg-gray-600 font-bold transition-colors">Edit Details</button>
-                          </div>
-                        </div>
-
-                        <div className="bg-black/30 rounded-2xl p-5 mb-6 space-y-3">
-                          <h4 className="text-gray-400 text-xs font-bold uppercase mb-3 tracking-wider">Seat Status</h4>
-                          <div className="space-y-3">
-                            {Array.from({ length: offer.totalSeats }, (_, i) => i + 1).map(seatNum => {
-                              // DEBUG LOGGING
-                              // console.log(`Checking Seat ${seatNum} for Offer ${offer.id}. Passengers:`, passengers);
-                              const booking = passengers.find(p => p.seats && p.seats.includes(seatNum));
-                              // console.log(`Found Booking for Seat ${seatNum}?`, booking);
-
-                              const isBooked = !!booking;
-
-                              return (
-                                <div key={seatNum} className="flex items-center justify-between bg-[var(--driver-bg)]/60 p-4 rounded-xl border border-gray-700/50 hover:border-gray-600 transition-colors">
-                                  <div className="flex items-center gap-5">
-                                    <div className={`w-12 h-12 rounded-xl flex items-center justify-center font-bold text-lg shadow-inner ${isBooked
-                                      ? (booking?.status === 'WAITING_CONFIRMATION'
-                                        ? 'bg-gradient-to-br from-yellow-600 to-amber-800 text-white shadow-yellow-900/50'
-                                        : 'bg-gradient-to-br from-green-600 to-emerald-800 text-white shadow-green-900/50')
-                                      : 'bg-gradient-to-br from-red-500 to-rose-700 text-white shadow-red-900/50'
-                                      }`}>
-                                      {seatNum}
-                                    </div>
-                                    <div>
-                                      <p className={`text-base font-bold mb-1 ${isBooked ? (booking?.status === 'WAITING_CONFIRMATION' ? 'text-yellow-400' : 'text-green-400') : 'text-red-400'}`}>
-                                        {isBooked ? (booking?.status === 'WAITING_CONFIRMATION' ? 'Approval Needed' : 'Booked') : 'Available'}
-                                      </p>
-                                      {isBooked ? (
-                                        <div className="flex flex-col gap-0.5">
-                                          <span className="text-sm text-white font-medium">{booking?.passengerName || booking?.passengerId}</span>
-                                          <span className="text-xs text-gray-400 font-mono tracking-wide">+91 {booking?.passengerMobile || 'N/A'}</span>
-                                          {booking?.status === 'WAITING_CONFIRMATION' && <span className="text-[10px] text-yellow-400 font-bold uppercase mt-1 animate-pulse">Waiting Confirmation</span>}
-                                        </div>
-                                      ) : (
-                                        <span className="text-sm text-gray-500">Empty Seat</span>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  <div>
-                                    {isBooked ? (
-                                      booking?.status === 'WAITING_CONFIRMATION' ? (
-                                        <div className="flex gap-2">
-                                          <button
-                                            onClick={() => updateTripStatus(booking.id, 'CONFIRMED')}
-                                            className="px-3 py-2 bg-green-600/20 text-green-400 rounded-lg border border-green-600/30 font-bold text-xs uppercase hover:bg-green-600/30 transition"
-                                          >
-                                            Confirm
-                                          </button>
-                                          <button
-                                            onClick={() => updateTripStatus(booking.id, 'CANCELLED')}
-                                            className="px-3 py-2 bg-red-600/20 text-red-400 rounded-lg border border-red-600/30 font-bold text-xs uppercase hover:bg-red-600/30 transition"
-                                          >
-                                            Reject
-                                          </button>
-                                        </div>
-                                      ) : (
-                                        booking?.status === 'CONFIRMED' ? (
-                                          <span className="text-xs text-green-400 font-bold uppercase border border-green-400/30 px-3 py-2 rounded-lg bg-green-400/10">Confirmed</span>
-                                        ) : (
-                                          <a href={`tel:${booking?.passengerMobile}`} className="p-3 bg-green-900/20 text-green-400 rounded-xl hover:bg-green-900/40 inline-flex items-center justify-center transition-colors">
-                                            <Phone size={20} />
-                                          </a>
-                                        )
-                                      )
-                                    ) : (
-                                      <button
-                                        onClick={() => {
-                                          updateRideOffer(offer.id, { totalSeats: offer.totalSeats - 1 });
-                                        }}
-                                        className="text-xs text-red-400 hover:text-red-200 font-bold px-4 py-2 bg-red-900/10 rounded-lg border border-red-900/30 transition-colors uppercase tracking-wide"
-                                      >
-                                        Cancel
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap gap-3">
-                          {!isEnRoute && !isArrived && passengers.length > 0 && (
-                            <button onClick={() => { passengers.forEach(p => updateTripStatus(p.id, 'EN_ROUTE')); setActiveTab('posted'); }} className="flex-1 bg-green-600 text-white py-4 rounded-xl font-bold text-base shadow-lg hover:bg-green-700 transition flex items-center justify-center gap-2">
-                              Start Ride <ChevronRight size={20} />
-                            </button>
-                          )}
-                          {isEnRoute && (
-                            <button onClick={() => { passengers.forEach(p => completeRide(p.id)); }} className="flex-1 bg-green-600 text-white py-4 rounded-xl font-bold text-base shadow-lg hover:bg-green-700 transition flex items-center justify-center gap-2">
-                              Finish Ride <CheckCircle size={20} />
-                            </button>
-                          )}
-                          {isArrived && (
-                            <div className="flex-1 bg-gray-800 text-gray-400 py-4 rounded-xl font-bold text-sm text-center border border-gray-700 flex items-center justify-center gap-2">
-                              <CheckCircle size={18} /> Ride Completed
-                            </div>
-                          )}
-                          <button onClick={() => { if (confirm("Are you sure you want to cancel this ENTIRE ride offer?")) cancelRideOffer(offer.id); }} className={`px-4 py-4 rounded-xl font-bold text-sm transition flex items-center justify-center gap-2 ${passengers.length === 0 ? 'bg-red-900/20 text-red-500 w-full hover:bg-red-900/30' : 'bg-gray-800 text-gray-400 hover:bg-red-900/20 hover:text-red-500'}`}>
-                            {passengers.length === 0 ? 'Cancel Ride' : <Trash2 size={20} />}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })
-                }
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'completed' && (
-          <div className="space-y-4">
-            {completedTrips.length === 0 ? (
-              <div className="text-center py-8 bg-[var(--driver-card)] rounded-2xl border border-gray-800">
-                <p className="text-gray-400 text-xs text-center">No completed rides history.</p>
-              </div>
-            ) : (
-              completedTrips.map(trip => (
-                <div key={trip.id} className="bg-[var(--driver-card)] p-4 rounded-2xl shadow-sm border border-gray-800 flex flex-col gap-3 opacity-90 hover:opacity-100 transition">
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <h4 className="font-bold text-white mb-1">{trip.from} \u2192 {trip.to}</h4>
-                      <p className="text-xs text-gray-400 font-medium flex items-center gap-1">
-                        <Calendar size={10} /> {new Date(trip.date).toDateString()}
-                      </p>
+                <div className="rounded-[1.5rem] border border-white/5 bg-[#1d1d22] px-4 py-3">
+                  <div className="mb-3 text-center font-label text-[10px] uppercase tracking-[0.24em] text-white/45">Driver Corner</div>
+                  <div className="flex flex-col items-center">
+                    <div className="flex h-16 w-16 items-center justify-center rounded-[1.2rem] border border-[#facc15]/30 bg-[#2b2649] shadow-[0_6px_0_0_#17142a]">
+                      <span className="material-symbols-outlined text-3xl text-[#facc15]">steering_wheel_heat</span>
                     </div>
-                    <div className="text-right">
-                      <span className="text-[10px] bg-green-900/30 text-green-400 px-2.5 py-1 rounded-lg font-bold border border-green-900/50">COMPLETED</span>
-                    </div>
-                  </div>
-                  <div className="bg-black/20 p-3 rounded-xl border border-white/5">
-                    <p className="text-[10px] text-gray-500 font-bold uppercase tracking-wider mb-2">Patient/Passenger Details</p>
-                    <div className="flex justify-between items-center">
-                      <div>
-                        <p className="text-sm font-bold text-white flex items-center gap-2">
-                          <User size={14} className="text-[var(--driver-primary)]" /> {trip.passengerName || 'Unknown'}
-                        </p>
-                        <p className="text-xs text-gray-400 pl-6">{trip.id.slice(0, 8).toUpperCase()}</p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-sm font-bold text-white tracking-wide">{trip.passengerMobile || 'N/A'}</p>
-                        <p className="text-[10px] text-gray-500">Mobile</p>
-                      </div>
-                    </div>
+                    <span className="mt-2 font-label text-[10px] uppercase tracking-[0.24em] text-[#facc15]">Driver</span>
                   </div>
                 </div>
-              ))
-            )}
-          </div>
-        )}
-      </div>
-    );
-  };
-  const WalletView = () => {
-    const pendingPayouts = activeTrips.reduce((acc, t) => acc + t.cost, 0);
-    const availableBalance = driverBalance;
-
-    return (
-      <div className="px-6 animate-in slide-in-from-right duration-300 pb-24">
-        <h2 className="font-bold text-[var(--driver-text)] mb-4 flex items-center gap-2 text-sm uppercase tracking-wide">
-          <Wallet size={18} className="text-[var(--driver-primary)]" /> My Wallet
-        </h2>
-
-        <div className="bg-gradient-to-br from-gray-800 to-black p-6 rounded-3xl shadow-lg border border-gray-700 mb-6 relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-32 h-32 bg-[var(--driver-primary)]/10 rounded-full blur-2xl -mr-10 -mt-10"></div>
-
-          <div className="relative z-10">
-            <p className="text-gray-400 text-xs font-bold uppercase tracking-wider mb-1">Available Balance</p>
-            <h1 className="text-4xl font-black text-white mb-4">\u20B9 {availableBalance.toLocaleString()}</h1>
-
-            <div className="flex gap-4 mb-6">
-              <div className="flex-1 bg-white/5 rounded-xl p-3 border border-white/10">
-                <p className="text-[10px] text-gray-400 uppercase font-bold">Pending Payouts</p>
-                <p className="text-lg font-bold text-yellow-400">\u20B9 {pendingPayouts.toLocaleString()}</p>
               </div>
-              <div className="flex-1 bg-white/5 rounded-xl p-3 border border-white/10">
-                <p className="text-[10px] text-gray-400 uppercase font-bold">Total Earned</p>
-                <p className="text-lg font-bold text-green-400">\u20B9 {totalEarnings.toLocaleString()}</p>
+
+              <div className="mb-5 rounded-[1.5rem] border border-white/5 bg-[#1d1d22] px-4 py-3">
+                <div className="mb-3 text-center font-label text-[10px] uppercase tracking-[0.24em] text-white/45">Middle Row</div>
+                <div className="grid grid-cols-3 gap-4">
+                  {[2, 3, 4].map((seat) => renderSeatToggle(seat, crystaSeatLabel(seat)))}
+                </div>
               </div>
-            </div>
 
-            <button
-              onClick={() => setShowWithdrawModal(true)}
-              className="w-full bg-[var(--driver-primary)] text-black py-3 rounded-xl font-bold shadow-lg hover:scale-[1.02] transition flex items-center justify-center gap-2"
-            >
-              <Wallet size={18} /> Withdraw Funds
-            </button>
-          </div>
-        </div>
-
-        <h3 className="font-bold text-white mb-4 text-sm uppercase tracking-wide">Recent Transactions</h3>
-        <div className="space-y-4">
-          {completedTrips.length === 0 ? (
-            <div className="text-center py-8 bg-[var(--driver-card)] rounded-2xl border border-gray-800">
-              <p className="text-gray-400 text-xs">No transactions yet.</p>
+              <div className="rounded-[1.5rem] border border-white/5 bg-[#1d1d22] px-4 py-3">
+                <div className="mb-3 text-center font-label text-[10px] uppercase tracking-[0.24em] text-white/45">Back Row</div>
+                <div className="grid grid-cols-3 gap-4">
+                  {[5, 6, 7].map((seat) => renderSeatToggle(seat, crystaSeatLabel(seat)))}
+                </div>
+              </div>
             </div>
           ) : (
-            completedTrips.slice(0, 10).map(trip => (
-              <div key={trip.id} className="bg-[var(--driver-card)] p-4 rounded-2xl shadow-sm border border-gray-800 flex justify-between items-center">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-green-900/20 flex items-center justify-center text-green-400">
-                    <ArrowRight size={18} className="-rotate-45" />
+            <div className="mx-auto flex max-w-[320px] flex-col gap-6">
+              <div className="grid grid-cols-2 gap-10">
+                <div className="flex flex-col items-start gap-2">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-night-outline bg-night-surface-highest">
+                    <span className="material-symbols-outlined text-white/35">steering_wheel_heat</span>
                   </div>
-                  <div>
-                    <h4 className="font-bold text-white text-sm">Ride Payment</h4>
-                    <p className="text-[10px] text-gray-400">{new Date(trip.date).toDateString()} \u2022 {trip.from} \u2192 {trip.to}</p>
-                  </div>
+                  <span className="font-label text-[8px] uppercase tracking-widest text-night-text-muted">Driver</span>
                 </div>
-                <span className="font-bold text-green-400">+ \u20B9{trip.cost}</span>
+                <div className="flex justify-end">
+                  {seatRows[0]?.map((seat) => renderSeatToggle(seat, getSeatLabel(seat, selectedVehicle.layout), 'h-12 w-12'))}
+                </div>
               </div>
-            ))
+
+              {seatRows.slice(1).map((row, rowIndex) => (
+                <div key={`manager-row-${rowIndex}`} className={`grid ${row.length === 2 ? 'grid-cols-2 gap-10' : 'grid-cols-3 gap-4'}`}>
+                  {row.map((seat) => renderSeatToggle(seat, getSeatLabel(seat, selectedVehicle.layout), row.length === 3 ? 'h-12 w-11' : 'h-12 w-12'))}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="mt-8 flex flex-col gap-4">
+          <button
+            onClick={saveSeatChanges}
+            className="flex w-full items-center justify-center gap-3 rounded-full bg-[#9B5DE5] py-4 font-headline text-lg font-bold text-white shadow-[0_6px_0_0_#440080] active:translate-y-1 active:shadow-none"
+          >
+            <span className="material-symbols-outlined">save</span>
+            Save Occupancy
+          </button>
+          <p className="text-center font-label text-[10px] uppercase tracking-widest text-night-text-muted">
+            Tap available seats to mark them for personal use and prevent new bookings.
+          </p>
+          {saveState !== 'idle' && (
+            <p className={`text-center text-xs font-bold uppercase tracking-widest ${saveState === 'saved' ? 'text-[#0ebdfc]' : saveState === 'dirty' ? 'text-[#F15BB5]' : 'text-night-text-muted'}`}>
+              {saveState === 'saved' ? 'Seat layout saved to the marketplace' : saveState === 'dirty' ? 'Unsaved seat changes ready' : 'No seat changes to save'}
+            </p>
           )}
         </div>
       </div>
     );
   };
 
-  const ProfileView = () => (
-    <div className="px-6 animate-in slide-in-from-right duration-300 pb-20">
-      <div className="bg-[var(--driver-card)] rounded-3xl p-6 shadow-sm border border-gray-800 mb-6 relative">
-        <button className="absolute top-6 right-6 p-2 bg-gray-800 rounded-lg text-[var(--driver-primary)] hover:bg-gray-700 transition" onClick={() => setShowEditProfile(true)}>
-          <Edit size={16} />
-        </button>
-        <h3 className="font-bold text-lg text-white mb-4">Vehicle Details</h3>
-        <div className="space-y-4">
-          <div className="flex justify-between border-b border-gray-700 pb-2">
-            <span className="text-gray-400 text-sm">Vehicle Number</span>
-            <span className="font-bold text-white">{user?.vehicleNo}</span>
-          </div>
-          <div className="flex justify-between border-b border-gray-700 pb-2">
-            <span className="text-gray-400 text-sm">Vehicle Type</span>
-            <span className="font-bold text-white">{user?.vehicleType}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-gray-400 text-sm">Driver Name</span>
-            <span className="font-bold text-white">{user?.name}</span>
-          </div>
-        </div>
-      </div>
+  const TripsView = () => (
+    <div className="min-h-screen bg-night-bg text-white pb-32">
+      <Header />
+      <main className="mx-auto max-w-6xl px-5 pb-32 pt-24 sm:px-6">
+        <DriverCommandPanel />
 
-      <div className="bg-[var(--driver-card)] rounded-3xl p-6 shadow-sm border border-gray-800 mb-6 relative">
-        <button className="absolute top-6 right-6 p-2 bg-gray-800 rounded-lg text-[var(--driver-primary)] hover:bg-gray-700 transition" onClick={() => setShowEditProfile(true)}>
-          <Edit size={16} />
-        </button>
-        <h3 className="font-bold text-lg text-white mb-4">Personal Info</h3>
-        <div className="space-y-4">
-          <div className="flex justify-between border-b border-gray-700 pb-2">
-            <span className="text-gray-400 text-sm">Mobile</span>
-            <span className="font-bold text-white">+91 {user?.mobile}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-gray-400 text-sm">Member Since</span>
-            <span className="font-bold text-white">{new Date(user?.createdAt || Date.now()).toLocaleDateString()}</span>
-          </div>
-        </div>
-      </div>
+        <section className="mb-8">
+          <h2 className="font-headline text-5xl font-bold leading-none tracking-tighter text-white">My Trips</h2>
+          <p className="mt-2 text-sm text-night-text-muted">Manage your published journeys across the Himalayas.</p>
+        </section>
 
-      {/* Existing Statistics Section can be kept or removed - preserving for completeness */}
-      <h3 className="font-bold text-white mb-4 text-sm uppercase tracking-wide">Performance Stats</h3>
-      <div className="grid grid-cols-2 gap-4 mb-6">
-        <div className="bg-gray-900 rounded-2xl p-4 border border-gray-800">
-          <p className="text-gray-500 text-xs mb-1">Trips Completed</p>
-          <p className="text-2xl font-bold text-white">{completedTrips.length}</p>
+        <div className="mb-10 flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+          {[
+            { id: 'upcoming', label: 'Upcoming' },
+            { id: 'past', label: 'Past Rides' },
+            { id: 'all', label: 'All Routes' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setRideTab(tab.id as RideTab)}
+              className={`whitespace-nowrap rounded-full px-8 py-3 font-label text-xs font-bold uppercase tracking-widest transition-all ${
+                rideTab === tab.id
+                  ? 'bg-[#9B5DE5] text-white shadow-[0_6px_0_0_#6f3bc0]'
+                  : 'border border-white/6 bg-night-surface-highest text-night-text-muted'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
-        <div className="bg-gray-900 rounded-2xl p-4 border border-gray-800">
-          <p className="text-gray-500 text-xs mb-1">Pass. Rating</p>
-          <div className="flex items-center gap-1 text-yellow-400">
-            <Star size={16} fill="currentColor" />
-            <span className="text-2xl font-bold text-white">{averageRating}</span>
-          </div>
-        </div>
-      </div>
 
+        {rideTab === 'past' ? (
+          <div className="mx-auto max-w-4xl space-y-6">
+            {archivedTrips.map((trip) => {
+              const ticketVehicle = VEHICLES.find((vehicle) => vehicle.type === trip.vehicleType) || VEHICLES[0];
+              const seatLabel = getSeatLabel(trip.seats[0], ticketVehicle.layout);
+              return (
+                <div key={`archived-${trip.id}`} className="rounded-[2rem] bg-night-surface-low p-6 shadow-[8px_8px_0_0_#1f2020]">
+                  <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
+                    <div>
+                      <div className="mb-3 flex flex-wrap items-center gap-3">
+                        <span
+                          className={`rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-[0.22em] ${
+                            trip.status === 'COMPLETED' ? 'bg-[#0ebdfc] text-[#031c28]' : 'bg-[#ef4444] text-white'
+                          }`}
+                        >
+                          {trip.status}
+                        </span>
+                        <span className="text-sm font-bold text-night-text-muted">{formatDate(trip.date)}</span>
+                      </div>
+                      <h3 className="font-headline text-3xl font-bold text-white">
+                        {trip.from} <span className="text-white/35">→</span> {trip.to}
+                      </h3>
+                      <p className="mt-2 text-sm text-white/70">
+                        Passenger: <span className="font-bold text-white">{trip.passengerId}</span> • Seat {seatLabel} • {trip.vehicleType}
+                      </p>
+                    </div>
 
-      {/* My Documents Section */}
-      <div className="bg-[var(--driver-card)] rounded-3xl p-6 shadow-sm border border-gray-800 mb-6">
-        <h3 className="font-bold text-lg text-white mb-4">My Documents</h3>
-        <div className="space-y-4">
-          <div className="p-4 bg-black/20 rounded-xl border border-gray-700/50">
-            <div className="flex justify-between items-center mb-3">
-              <div className="flex items-center gap-3">
-                <FileText className="text-[var(--driver-primary)]" size={20} />
-                <span className="font-bold text-white text-sm">Vehicle Photo (Side)</span>
+                    <div className="rounded-[1.4rem] border border-white/6 bg-night-surface-highest px-5 py-4 text-right">
+                      <p className="text-[10px] uppercase tracking-[0.24em] text-white/45">Trip Outcome</p>
+                      <p className={`mt-2 font-headline text-2xl font-black ${trip.status === 'COMPLETED' ? 'text-[#0ebdfc]' : 'text-[#ef4444]'}`}>
+                        {trip.status === 'COMPLETED' ? 'Completed' : 'Cancelled'}
+                      </p>
+                      {typeof trip.userRating === 'number' && trip.userRating > 0 && (
+                        <p className="mt-2 text-sm font-bold text-[#FEE440]">{trip.userRating} / 5 passenger rating</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {archivedTrips.length === 0 && (
+              <div className="rounded-[2rem] border border-dashed border-white/10 bg-night-surface-low p-10 text-center">
+                <h4 className="font-headline text-2xl font-bold text-white">No completed rides yet</h4>
+                <p className="mt-2 text-sm text-night-text-muted">Completed and cancelled bookings will appear here once a journey is closed.</p>
               </div>
-              {uploadedDocs.vehicleSide || user?.documents?.vehicleSide ? (
-                <CheckCircle className="text-green-500" size={18} />
-              ) : (
-                <span className="text-xs text-orange-400 font-bold bg-orange-900/20 px-2 py-1 rounded">Required</span>
-              )}
-            </div>
-            {uploading.vehicleSide ? (
-              <div className="text-center py-2"><Loader2 className="animate-spin mx-auto text-[var(--driver-primary)]" size={20} /></div>
-            ) : (uploadedDocs.vehicleSide || user?.documents?.vehicleSide) ? (
-              <div className="mt-2 text-xs text-green-400 flex items-center gap-1"><Check size={12} /> File Uploaded</div>
-            ) : (
-              <label className="block w-full text-center py-3 bg-[var(--driver-primary)]/10 text-[var(--driver-primary)] rounded-xl text-xs font-bold cursor-pointer hover:bg-[var(--driver-primary)]/20 transition border border-dashed border-[var(--driver-primary)]/30">
-                Upload Photo
-                <input type="file" className="hidden" accept="image/*" onChange={(e) => e.target.files && handleFileUpload(e.target.files[0], 'vehicleSide')} />
-              </label>
             )}
           </div>
-        </div>
-        <button onClick={() => {
-          if (user?.documents?.vehicleSide) {
-            updateUser({ verificationStatus: 'verified' }); alert("Documents submitted! You can now post rides.");
-          } else { alert("Please upload Vehicle Photo first."); }
-        }} className={`w-full py-4 rounded-xl font-bold mt-6 shadow-lg transition flex items-center justify-center gap-2 ${user?.verificationStatus === 'verified' ? 'bg-green-600 text-white cursor-default' : 'bg-white text-black hover:bg-gray-200'}`}>
-          {user?.verificationStatus === 'verified' ? <><CheckCircle size={20} /> Verified Driver</> : 'Submit for Verification'}
-        </button>
-      </div>
+        ) : (
+          <div className="mx-auto max-w-4xl space-y-6">
+            {visibleRideOffers.map((offer) => {
+              const meta = getRouteMeta(offer.from, offer.to);
+              const bookableSeats = getBookableSeatCount(offer);
+              const completedRide = parseDeparture(offer.date, offer.time).getTime() < clock;
+              const occupancyOpen = selectedOfferId === offer.id && !completedRide;
+              const offerBookings = trips
+                .filter((trip) => trip.offerId === offer.id && trip.status !== 'CANCELLED')
+                .sort((left, right) => left.createdAt - right.createdAt);
+              const activeOfferBookings = offerBookings.filter((trip) => trip.status !== 'COMPLETED');
+              const leadBooking = activeOfferBookings[0] || null;
+              const routeAction = leadBooking ? nextTripAction(leadBooking.status) : null;
+              const offerVehicle = VEHICLES.find((vehicle) => vehicle.type === offer.vehicleType) || VEHICLES[0];
 
-      <button onClick={logout} className="w-full bg-gray-800 text-gray-300 py-4 rounded-xl font-bold hover:bg-gray-700 transition flex items-center justify-center gap-2 mb-4"><LogOut size={18} /> Sign Out</button>
-      <button onClick={handleClearAllData} className="w-full bg-red-900/20 text-red-500 py-4 rounded-xl font-bold hover:bg-red-900/30 transition flex items-center justify-center gap-2"><Trash2 size={18} /> Reset All Data (Dev)</button>
+              return (
+                <div key={offer.id} className="relative overflow-hidden rounded-[2rem] bg-night-surface-low shadow-[8px_8px_0_0_#1f2020]">
+                  <div
+                    className={`absolute right-4 top-4 rounded-full px-3 py-1 ${
+                      completedRide ? 'bg-[#3c3c48]' : offer.bookedSeats.length >= Math.max(1, offer.totalSeats - 1) ? 'bg-[#9B5DE5]' : 'bg-[#0ebdfc]'
+                    }`}
+                  >
+                    <span className="font-label text-[10px] font-black uppercase tracking-tight text-white">
+                      {completedRide ? 'Completed Ride' : offer.bookedSeats.length >= Math.max(1, offer.totalSeats - 1) ? 'Filling Fast' : 'Confirmed'}
+                    </span>
+                  </div>
+
+                  <div className="p-6">
+                    <div className="flex flex-col gap-6 md:flex-row md:items-center">
+                      <div className="flex-1">
+                        <div className="mb-4 flex items-center gap-3">
+                          <span className="material-symbols-outlined text-[#9B5DE5]">calendar_today</span>
+                          <span className="font-label text-sm font-bold text-night-text-muted">
+                            {formatDate(offer.date)} • {offer.time}
+                          </span>
+                        </div>
+
+                        <div className="space-y-4">
+                          <div className="flex items-start gap-4">
+                            <div className="flex flex-col items-center">
+                              <div className="h-3 w-3 rounded-full bg-[#9B5DE5]" />
+                              <div className="my-1 h-10 w-[2px] bg-night-outline" />
+                            </div>
+                            <div className="-mt-1 flex-1">
+                              <p className="font-label text-[10px] uppercase tracking-widest text-night-text-muted">Pickup</p>
+                              <h3 className="font-headline text-3xl font-bold text-white">{offer.from}</h3>
+                            </div>
+                          </div>
+                          <div className="flex items-start gap-4">
+                            <div className="flex flex-col items-center">
+                              <div className="h-3 w-3 rounded-full border-2 border-[#0ebdfc]" />
+                            </div>
+                            <div className="-mt-1 flex-1">
+                              <p className="font-label text-[10px] uppercase tracking-widest text-night-text-muted">Destination</p>
+                              <h3 className="font-headline text-3xl font-bold text-white">{offer.to}</h3>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="min-w-[180px] border-t border-night-outline pt-6 md:border-l md:border-t-0 md:pl-8 md:pt-0">
+                        <div className="mb-3 flex items-center gap-2">
+                          <span className="material-symbols-outlined text-[#0ebdfc]">airline_seat_recline_extra</span>
+                          <span className="text-sm font-bold text-white">
+                            {offer.bookedSeats.length} / {bookableSeats} Bookable Seats
+                          </span>
+                        </div>
+                        <div className="mb-5 flex items-center gap-2">
+                          <span className="material-symbols-outlined text-[#9B5DE5]">distance</span>
+                          <span className="text-sm font-bold text-white">{meta.distance} Journey</span>
+                        </div>
+                        <div className="space-y-3">
+                          {completedRide ? (
+                            <div className="rounded-full bg-night-surface-highest px-4 py-3 text-center font-label text-[11px] font-bold uppercase tracking-[0.22em] text-night-text-muted">
+                              Occupancy Closed
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                onClick={() => setSelectedOfferId(offer.id)}
+                                className="w-full rounded-full bg-[#9B5DE5] py-3 font-headline text-sm font-bold text-white shadow-[0_4px_0_0_#440080] active:translate-y-1 active:shadow-none"
+                              >
+                                Manage Booking
+                              </button>
+                              <button
+                                onClick={() => handleDeleteRide(offer)}
+                                className="w-full rounded-full bg-[#ef4444] py-3 font-headline text-sm font-bold text-white shadow-[0_4px_0_0_#991b1b] active:translate-y-1 active:shadow-none"
+                              >
+                                Delete Ride
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {offerBookings.length > 0 && (
+                      <div className="mt-6 rounded-[1.6rem] border border-white/6 bg-night-surface-highest p-4">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div>
+                            <p className="text-[10px] uppercase tracking-[0.24em] text-white/45">Passenger Bookings</p>
+                            <h5 className="mt-1 font-headline text-xl font-bold text-white">
+                              {activeOfferBookings.length} active booking{activeOfferBookings.length === 1 ? '' : 's'}
+                            </h5>
+                          </div>
+                          {routeAction && leadBooking && (
+                            <button
+                              onClick={() => updateTripStatus(leadBooking.id, routeAction.next)}
+                              className="rounded-full bg-[#f15bb5] px-5 py-3 font-headline text-sm font-bold text-[#2a0920] shadow-[0_6px_0_0_#8f2f6b] active:translate-y-1 active:shadow-[0_3px_0_0_#8f2f6b]"
+                            >
+                              {routeAction.label}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="mt-4 space-y-3">
+                          {offerBookings.map((trip) => (
+                            <div key={trip.id} className="flex flex-col gap-3 rounded-[1.2rem] bg-night-surface-low px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                              <div>
+                                <p className="font-headline text-lg font-bold text-white">{trip.passengerId}</p>
+                                <p className="text-sm text-white/60">
+                                  Seat {getSeatLabel(trip.seats[0], offerVehicle.layout)} • {trip.vehicleNo}
+                                </p>
+                              </div>
+                              <span
+                                className={`rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-[0.22em] ${
+                                  trip.status === 'BOOKED'
+                                    ? 'bg-[#9B5DE5] text-white'
+                                    : trip.status === 'EN_ROUTE'
+                                      ? 'bg-[#0ebdfc] text-[#031c28]'
+                                      : trip.status === 'ARRIVED'
+                                        ? 'bg-[#facc15] text-black'
+                                        : 'bg-[#1f1a3a] text-white/60'
+                                }`}
+                              >
+                                {trip.status.replace('_', ' ')}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {occupancyOpen && <OccupancyManagerPanel />}
+                  </div>
+                </div>
+              );
+            })}
+
+            <button
+              onClick={openPublishModal}
+              className="flex w-full flex-col items-center justify-center rounded-[2rem] border-4 border-dashed border-night-surface-highest px-10 py-12 text-center opacity-70 transition-opacity hover:opacity-100"
+            >
+              <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-night-surface-highest">
+                <span className="material-symbols-outlined text-3xl text-[#9B5DE5]">add_circle</span>
+              </div>
+              <h4 className="font-headline text-2xl font-bold text-white">Publish New Route</h4>
+              <p className="mt-1 max-w-[240px] text-sm text-night-text-muted">Create a new journey and start accepting explorers.</p>
+            </button>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+  const DriveView = () => (
+    <div className="min-h-screen bg-night-bg text-white pb-32">
+      <Header />
+      <main className="mx-auto max-w-md px-6 pb-32 pt-24">
+        <section className="mb-10 text-center">
+          <h2 className="font-headline text-5xl font-bold tracking-tight text-white">Occupancy Manager</h2>
+          {selectedOffer ? (
+            <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-night-surface-high px-4 py-1">
+              <span className="h-2 w-2 rounded-full bg-[#0ebdfc]" />
+              <p className="font-label text-[10px] uppercase tracking-widest text-night-text-muted">
+                {selectedOffer.vehicleType} • {selectedOffer.totalSeats} Seater
+              </p>
+            </div>
+          ) : (
+            <p className="mt-2 text-sm text-night-text-muted">Publish a route first to start managing occupancy.</p>
+          )}
+        </section>
+
+        <section className="mb-12 grid grid-cols-3 gap-3">
+          {[
+            { label: 'Booked', color: 'bg-[#9B5DE5]' },
+            { label: 'Personal', color: 'bg-[#9B5DE5]' },
+            { label: 'Available', color: 'bg-[#1f2020]' },
+          ].map((item) => (
+            <div key={item.label} className="flex flex-col items-center gap-2 rounded-xl bg-night-surface-low p-4">
+              <div className={`h-6 w-6 rounded-full ${item.color}`} />
+              <span className="font-label text-[9px] uppercase tracking-wider text-night-text-muted">{item.label}</span>
+            </div>
+          ))}
+        </section>
+
+        {selectedOffer ? (
+          <>
+            <section className="relative mx-auto aspect-[1/2] w-full max-w-[280px] rounded-[4rem_4rem_2rem_2rem] border-[8px] border-night-surface-high bg-night-surface-low p-8 shadow-2xl">
+              <div className="absolute left-1/2 top-4 h-4 w-[80%] -translate-x-1/2 rounded-full bg-night-surface-highest opacity-50" />
+              <div className="flex h-full flex-col gap-10">
+                <div className="mt-6 grid grid-cols-2 gap-12">
+                  <div className="relative">
+                    <div className="flex h-14 w-14 items-center justify-center rounded-xl border-2 border-night-outline bg-night-surface-highest">
+                      <span className="material-symbols-outlined text-white/40">steering_wheel_heat</span>
+                    </div>
+                    <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 font-label text-[8px] uppercase text-night-text-muted">Pilot</span>
+                  </div>
+                  <div className="flex justify-end">
+                    {seatRows[0]?.map((seat) => {
+                      const state = selectedOffer.bookedSeats.includes(seat)
+                        ? 'booked'
+                        : draftBlockedSeats.includes(seat)
+                          ? 'personal'
+                          : 'available';
+                      return (
+                        <div key={seat} className="relative">
+                          <button
+                            onClick={() => toggleDraftSeat(seat)}
+                            className={`flex h-14 w-14 items-center justify-center rounded-xl transition-all active:scale-95 ${activeSeatClass(state)}`}
+                          >
+                            <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>
+                              {state === 'personal' ? 'work' : state === 'booked' ? 'person' : 'add'}
+                            </span>
+                          </button>
+                          <span className={`absolute -bottom-6 left-1/2 -translate-x-1/2 font-label text-[8px] uppercase ${state === 'booked' ? 'text-[#F15BB5]' : state === 'personal' ? 'text-[#9B5DE5]' : 'text-night-text-muted'}`}>
+                            {getSeatLabel(seat, selectedVehicle.layout)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {seatRows.slice(1).map((row, rowIndex) => (
+                  <div
+                    key={`row-${rowIndex}`}
+                    className={`grid ${row.length === 2 ? 'grid-cols-2 gap-12' : row.length === 3 ? 'grid-cols-3 gap-4' : 'grid-cols-1'} ${rowIndex === seatRows.length - 2 ? 'mt-4' : ''}`}
+                  >
+                    {row.map((seat) => {
+                      const state = selectedOffer.bookedSeats.includes(seat)
+                        ? 'booked'
+                        : draftBlockedSeats.includes(seat)
+                          ? 'personal'
+                          : 'available';
+                      return (
+                        <div key={seat} className="relative mx-auto">
+                          <button
+                            onClick={() => toggleDraftSeat(seat)}
+                            className={`flex ${row.length === 3 ? 'h-14 w-12' : 'h-14 w-14'} items-center justify-center rounded-xl transition-all active:scale-95 ${activeSeatClass(state)}`}
+                          >
+                            <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>
+                              {state === 'personal' ? 'work' : state === 'booked' ? 'person' : 'add'}
+                            </span>
+                          </button>
+                          <span className={`absolute -bottom-6 left-1/2 -translate-x-1/2 font-label text-[8px] uppercase ${state === 'booked' ? 'text-[#F15BB5]' : state === 'personal' ? 'text-[#9B5DE5]' : 'text-night-text-muted'}`}>
+                            {getSeatLabel(seat, selectedVehicle.layout)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="mt-16 flex flex-col gap-4">
+              <button
+                onClick={saveSeatChanges}
+                className="flex w-full items-center justify-center gap-3 rounded-full bg-[#9B5DE5] py-5 font-headline text-2xl font-bold text-white shadow-[0_6px_0_0_#440080] active:translate-y-1 active:shadow-none"
+              >
+                <span className="material-symbols-outlined">save</span>
+                SAVE CHANGES
+              </button>
+              <p className="px-8 text-center font-label text-[10px] uppercase tracking-widest text-night-text-muted">
+                Tapping available seats will mark them for personal use and prevent new bookings.
+              </p>
+              {saveState !== 'idle' && (
+                <p className={`text-center text-xs font-bold uppercase tracking-widest ${saveState === 'saved' ? 'text-[#0ebdfc]' : saveState === 'dirty' ? 'text-[#F15BB5]' : 'text-night-text-muted'}`}>
+                  {saveState === 'saved' ? 'Seat layout saved to the marketplace' : saveState === 'dirty' ? 'Unsaved seat changes ready' : 'No seat changes to save'}
+                </p>
+              )}
+            </section>
+          </>
+        ) : (
+          <section className="rounded-[2rem] border border-dashed border-white/10 bg-night-surface-low p-10 text-center">
+            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-night-surface-highest">
+              <span className="material-symbols-outlined text-3xl text-[#9B5DE5]">directions_car</span>
+            </div>
+            <h3 className="font-headline text-2xl font-bold text-white">No route selected</h3>
+            <p className="mt-2 text-sm text-night-text-muted">Publish a route or open one from your trip list to manage occupancy.</p>
+            <button
+              onClick={openPublishModal}
+              className="mt-6 rounded-full bg-[#F15BB5] px-6 py-3 font-headline text-sm font-bold text-[#2a0920] shadow-[0_6px_0_0_#8f2f6b]"
+            >
+              Publish Route
+            </button>
+          </section>
+        )}
+      </main>
     </div>
   );
 
-  return (
-    <div className="bg-black min-h-screen font-sans text-white pb-24">
-      <DriverHeader />
-
-      {/* Main View Render */}
-      {currentView === 'marketplace' && <MarketplaceView />}
-      {currentView === 'my-rides' && <MyRidesView />}
-      {currentView === 'wallet' && <WalletView />}
-      {currentView === 'profile' && <ProfileView />}
-
-      {/* Bottom Navigation */}
-      <div className="fixed bottom-0 left-0 right-0 bg-black/90 backdrop-blur-md border-t border-gray-800 p-4 pb-6 z-40">
-        <div className="flex justify-around items-center max-w-lg mx-auto bg-gray-900/80 rounded-full p-2 border border-gray-800 shadow-2xl">
-          <button onClick={() => setCurrentView('marketplace')} className={`p-3 rounded-full transition-all duration-300 ${currentView === 'marketplace' ? 'bg-[var(--driver-primary)] text-black scale-110 shadow-lg shadow-[var(--driver-primary)]/20' : 'text-gray-400 hover:text-white'}`}>
-            <Home size={22} fill={currentView === 'marketplace' ? "currentColor" : "none"} />
-          </button>
-          <button onClick={() => setCurrentView('my-rides')} className={`p-3 rounded-full transition-all duration-300 ${currentView === 'my-rides' ? 'bg-[var(--driver-primary)] text-black scale-110 shadow-lg shadow-[var(--driver-primary)]/20' : 'text-gray-400 hover:text-white'}`}>
-            <Calendar size={22} fill={currentView === 'my-rides' ? "currentColor" : "none"} />
-          </button>
-          <button onClick={() => setCurrentView('wallet')} className={`p-3 rounded-full transition-all duration-300 ${currentView === 'wallet' ? 'bg-[var(--driver-primary)] text-black scale-110 shadow-lg shadow-[var(--driver-primary)]/20' : 'text-gray-400 hover:text-white'}`}>
-            <Wallet size={22} fill={currentView === 'wallet' ? "currentColor" : "none"} />
-          </button>
-          <button onClick={() => setCurrentView('profile')} className={`p-3 rounded-full transition-all duration-300 ${currentView === 'profile' ? 'bg-[var(--driver-primary)] text-black scale-110 shadow-lg shadow-[var(--driver-primary)]/20' : 'text-gray-400 hover:text-white'}`}>
-            <User size={22} fill={currentView === 'profile' ? "currentColor" : "none"} />
-          </button>
+  const AlertsView = () => (
+    <div className="min-h-screen bg-night-bg text-white pb-32">
+      <Header />
+      <main className="mx-auto max-w-md px-6 pb-32 pt-24">
+        <div className="mb-10">
+          <h2 className="font-headline text-5xl font-bold tracking-tight text-white">Alerts</h2>
+          <p className="mt-2 text-lg text-night-text-muted">Command-center updates for routes, seats, and bookings.</p>
         </div>
-      </div>
 
-      {/* Floating Action Button for New Ride */}
-      {currentView === 'marketplace' && (
-        <button onClick={() => setShowAddRide(true)} className="fixed bottom-24 right-6 bg-[var(--driver-primary)] text-black p-4 rounded-full shadow-2xl hover:scale-105 transition z-40 animate-in zoom-in duration-300 border-2 border-black">
-          <Plus size={24} strokeWidth={3} />
-        </button>
-      )}
-
-      {/* Add Ride Modal */}
-      {showAddRide && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-[#1a1a1a] text-white w-full max-w-md rounded-3xl p-6 shadow-2xl border border-gray-800 relative">
-            <button onClick={() => setShowAddRide(false)} className="absolute top-4 right-4 p-2 bg-gray-800 rounded-full hover:bg-gray-700 text-gray-400 transition"><X size={20} /></button>
-            <h3 className="text-2xl font-bold mb-6 flex items-center gap-3"><Plus className="text-[var(--driver-primary)]" /> Post New Ride</h3>
-
-            <div className="space-y-5">
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <label className="text-xs font-bold text-gray-500 uppercase ml-1">From</label>
-                  <select value={newRide.from} onChange={e => setNewRide({ ...newRide, from: e.target.value })} className="w-full bg-black border border-gray-700 p-4 rounded-xl font-bold focus:border-[var(--driver-primary)] focus:outline-none transition">
-                    {['Leh', 'Kargil', 'Srinagar', 'Jammu', 'Drass'].map(c => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                </div>
-                <div className="space-y-2">
-                  <label className="text-xs font-bold text-gray-500 uppercase ml-1">To</label>
-                  <select value={newRide.to} onChange={e => setNewRide({ ...newRide, to: e.target.value })} className="w-full bg-black border border-gray-700 p-4 rounded-xl font-bold focus:border-[var(--driver-primary)] focus:outline-none transition">
-                    {['Leh', 'Kargil', 'Srinagar', 'Jammu', 'Drass'].map(c => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <label className="text-xs font-bold text-gray-500 uppercase ml-1">Date</label>
-                  <input type="date" value={newRide.date} onChange={e => setNewRide({ ...newRide, date: e.target.value })} className="w-full bg-black border border-gray-700 p-4 rounded-xl font-bold focus:border-[var(--driver-primary)] focus:outline-none transition text-white scheme-dark" min={new Date().toISOString().split('T')[0]} />
-                </div>
-                <div className="space-y-2">
-                  <label className="text-xs font-bold text-gray-500 uppercase ml-1">Time</label>
-                  <select value={newRide.time} onChange={e => setNewRide({ ...newRide, time: e.target.value })} className="w-full bg-black border border-gray-700 p-4 rounded-xl font-bold focus:border-[var(--driver-primary)] focus:outline-none transition">
-                    {Array.from({ length: 24 }).map((_, i) => {
-                      const h = i % 12 || 12;
-                      const ampm = i < 12 ? 'AM' : 'PM';
-                      const time = `${h.toString().padStart(2, '0')}:00 ${ampm}`;
-                      return <option key={time} value={time}>{time}</option>;
-                    })}
-                  </select>
-                </div>
-              </div>
-
-              {/* Auto-Price Display */}
-              {/* <div className="bg-gray-800/50 p-4 rounded-xl border border-dashed border-gray-700">
-                  <div className="flex justify-between items-center">
-                    <span className="text-gray-400 text-sm">Recommended Price</span>
-                     <span className="text-xl font-bold text-[var(--driver-primary)]">\u20B9{newRide.price}</span>
+        <div className="space-y-6">
+          {ownerNotifications.map((item) => {
+            const style = notificationStyles[item.tone];
+            return (
+              <div key={item.id} className="relative">
+                <div className={`absolute inset-0 translate-x-1 translate-y-1 rounded-xl ${style.shadow}`} />
+                <div className="relative flex items-start gap-4 rounded-xl bg-night-surface-high p-6">
+                  <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${style.iconWrap}`}>
+                    <span className="material-symbols-outlined text-[#0e0e0e]" style={{ fontVariationSettings: "'FILL' 1" }}>
+                      {style.icon}
+                    </span>
                   </div>
-               </div> */}
-              <div className="bg-yellow-900/20 p-4 rounded-xl border border-yellow-700/30 text-yellow-500 text-xs font-mono">
-                Market prices are fixed for this route.
+                  <div className="flex-1">
+                    <div className="mb-1 flex items-start justify-between gap-4">
+                      <span className={`font-label text-[10px] uppercase tracking-widest ${style.chip}`}>{item.tone}</span>
+                      <span className="font-label text-[10px] text-night-text-muted">
+                        {Math.max(1, Math.round((Date.now() - item.timestamp) / 60000))} MIN AGO
+                      </span>
+                    </div>
+                    <h3 className="font-headline text-xl font-bold text-white">{item.title}</h3>
+                    <p className="mt-1 text-sm text-night-text-muted">{item.body}</p>
+                  </div>
+                </div>
               </div>
+            );
+          })}
+        </div>
 
-              <button onClick={handlePublish} className="w-full bg-[var(--driver-primary)] text-black py-4 rounded-xl font-bold text-lg shadow-lg hover:bg-[#e6c200] transition transform active:scale-95">
-                Publish Ride
+        <div className="mt-12 text-center">
+          <button
+            onClick={clearNotifications}
+            className="rounded-full border border-white/5 bg-night-surface-highest px-8 py-4 font-label text-xs uppercase tracking-widest text-night-text-muted"
+          >
+            Clear All Notifications
+          </button>
+        </div>
+      </main>
+    </div>
+  );
+
+  const ProfileView = () => (
+    <div className="min-h-screen bg-night-bg text-white pb-32">
+      <Header />
+      <main className="mx-auto max-w-md px-6 pb-32 pt-24">
+        <section className="mb-8 rounded-[2.2rem] bg-night-surface-low p-8 shadow-[8px_8px_0_0_#131313]">
+          <div className="mb-6 flex items-center gap-4">
+            <DriverImageBubble borderClass="border-secondary" size="h-20 w-20" src={driverImage} />
+            <div>
+              <p className="font-label text-[10px] uppercase tracking-widest text-[#0ebdfc]">Driver Profile</p>
+              <h2 className="font-headline text-4xl font-bold text-white">{user?.name}</h2>
+              <p className="text-sm text-night-text-muted">
+                {user?.vehicleNo} • {user?.vehicleType}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div className="rounded-2xl bg-night-surface-high p-4 text-center">
+              <p className="font-headline text-3xl font-black text-[#9B5DE5]">{myRideOffers.length}</p>
+              <p className="font-label text-[10px] uppercase tracking-widest text-night-text-muted">Routes</p>
+            </div>
+            <div className="rounded-2xl bg-night-surface-high p-4 text-center">
+              <p className="font-headline text-3xl font-black text-[#0ebdfc]">{completedTrips.length}</p>
+              <p className="font-label text-[10px] uppercase tracking-widest text-night-text-muted">Completed</p>
+            </div>
+            <div className="rounded-2xl bg-night-surface-high p-4 text-center">
+              <p className="font-headline text-3xl font-black text-[#F15BB5]">{totalFilledSeats}</p>
+              <p className="font-label text-[10px] uppercase tracking-widest text-night-text-muted">Seats Sold</p>
+            </div>
+          </div>
+        </section>
+
+        <section className="space-y-4">
+          <button
+            onClick={() => setView('editProfile')}
+            className="flex w-full items-center justify-center gap-3 rounded-full bg-[#F15BB5] py-4 font-headline text-lg font-bold text-[#2a0920] shadow-[0_6px_0_0_#8f2f6b] active:translate-y-1 active:shadow-none"
+          >
+            <span className="material-symbols-outlined">edit_square</span>
+            EDIT DETAILS
+          </button>
+
+          <div className="rounded-[2rem] bg-night-surface-low p-6">
+            <h3 className="mb-4 font-headline text-2xl font-bold text-white">Command Summary</h3>
+            <div className="space-y-4 text-sm">
+              <div className="flex items-center justify-between border-b border-white/5 pb-3">
+                <span className="text-night-text-muted">Mobile</span>
+                <span className="font-bold text-white">+91 {user?.mobile}</span>
+              </div>
+              <div className="flex items-center justify-between border-b border-white/5 pb-3">
+                <span className="text-night-text-muted">Average Rating</span>
+                <span className="font-bold text-white">{averageRatingLabel}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-night-text-muted">Current Fleet Seat Count</span>
+                <span className="font-bold text-white">{user?.vehicleType ? VEHICLES.find((vehicle) => vehicle.type === user.vehicleType)?.seats || 0 : 0}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-[2rem] bg-night-surface-low p-6">
+            <h3 className="mb-4 font-headline text-2xl font-bold text-white">Quick Links</h3>
+            <div className="space-y-3">
+              <button
+                onClick={() => setView('trips')}
+                className="flex w-full items-center justify-between rounded-2xl bg-night-surface-high p-4 text-left"
+              >
+                <div>
+                  <p className="font-bold text-white">My published routes</p>
+                  <p className="text-xs text-night-text-muted">Open your departures and manage seats.</p>
+                </div>
+                <span className="material-symbols-outlined text-white/40">chevron_right</span>
+              </button>
+              <button
+                onClick={() => setView('alerts')}
+                className="flex w-full items-center justify-between rounded-2xl bg-night-surface-high p-4 text-left"
+              >
+                <div>
+                  <p className="font-bold text-white">Driver alerts</p>
+                  <p className="text-xs text-night-text-muted">See live booking and route changes.</p>
+                </div>
+                <span className="material-symbols-outlined text-white/40">chevron_right</span>
               </button>
             </div>
           </div>
-        </div>
-      )}
 
-      {/* Edit Ride Modal */}
-      {showEditRide && editingRide && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-[#1a1a1a] text-white w-full max-w-md rounded-3xl p-6 shadow-2xl border border-gray-800 relative">
-            <button onClick={() => setShowEditRide(false)} className="absolute top-4 right-4 p-2 bg-gray-800 rounded-full hover:bg-gray-700 text-gray-400 transition"><X size={20} /></button>
-            <h3 className="text-xl font-bold mb-6">Edit Ride</h3>
-            <div className="space-y-4">
-              {/* Simplified Edit - Just Active/Inactive seats logic mostly but for now user just wants basic edit date/time maybe? */}
-              {/* Reusing New Ride inputs for simplicity but bound to editingRide */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-bold text-gray-500 uppercase ml-1">Date</label>
-                  <input type="date" value={editingRide.date} onChange={e => setEditingRide({ ...editingRide, date: e.target.value })} className="w-full bg-black border border-gray-700 p-3 rounded-xl font-bold text-white scheme-dark" min={new Date().toISOString().split('T')[0]} />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-gray-500 uppercase ml-1">Time</label>
-                  <select value={editingRide.time} onChange={e => setEditingRide({ ...editingRide, time: e.target.value })} className="w-full bg-black border border-gray-700 p-3 rounded-xl font-bold">
-                    {Array.from({ length: 24 }).map((_, i) => {
-                      const h = i % 12 || 12;
-                      const ampm = i < 12 ? 'AM' : 'PM';
-                      const time = `${h.toString().padStart(2, '0')}:00 ${ampm}`;
-                      return <option key={time} value={time}>{time}</option>;
-                    })}
-                  </select>
-                </div>
-              </div>
-              <button onClick={handleUpdateRide} className="w-full bg-blue-600 text-white py-4 rounded-xl font-bold text-lg shadow-lg hover:bg-blue-700 transition mt-4">
-                Update Ride
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          <button
+            onClick={logout}
+            className="flex w-full items-center justify-center gap-3 rounded-full bg-[#9B5DE5] py-5 font-headline text-xl font-bold text-white shadow-[0_6px_0_0_#56003b] active:translate-y-1 active:shadow-none"
+          >
+            <span className="material-symbols-outlined">logout</span>
+            SIGN OUT
+          </button>
+        </section>
+      </main>
+    </div>
+  );
 
-      {/* Withdraw Modal */}
-      {showWithdrawModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-[#1a1a1a] text-white w-full max-w-sm rounded-3xl p-6 shadow-2xl border border-gray-800 relative">
-            <button onClick={() => setShowWithdrawModal(false)} className="absolute top-4 right-4 p-2 bg-gray-800 rounded-full hover:bg-gray-700 text-gray-400 transition"><X size={20} /></button>
-            <h3 className="text-xl font-bold mb-6 flex items-center gap-2"><Wallet size={20} /> Withdraw</h3>
-            <p className="text-gray-400 text-sm mb-6">Enter amount to withdraw from your available balance of \u20B9{driverBalance}.</p>
-
-            <form onSubmit={(e) => { e.preventDefault(); const amt = Number((e.target as any).amount.value); if (amt > driverBalance) return alert("Insufficient balance"); handleWithdraw(amt, {}); }}>
-              <input name="amount" type="number" placeholder="Enter Amount" className="w-full bg-black border border-gray-700 p-4 rounded-xl font-bold text-xl mb-4 focus:border-[var(--driver-primary)] outline-none" max={driverBalance} min={100} required />
-              <button type="submit" className="w-full bg-[var(--driver-primary)] text-black py-4 rounded-xl font-bold shadow-lg hover:bg-[#e6c200] transition">Send Request</button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Edit Profile Modal */}
-      {showEditProfile && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white text-black w-full max-w-sm rounded-3xl p-6 shadow-2xl relative">
-            <button onClick={() => setShowEditProfile(false)} className="absolute top-4 right-4 p-2 bg-gray-100 rounded-full hover:bg-gray-200">
-              <X size={20} />
+  const EditProfileView = () => (
+    <div className="min-h-screen bg-night-bg pb-32 text-white">
+      <header className="fixed top-0 z-50 w-full bg-night-bg px-6 py-4">
+        <div className="mx-auto flex max-w-md items-center justify-between">
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => setView('profile')}
+              className="material-symbols-outlined text-white transition-transform active:scale-95"
+              aria-label="Back to driver profile"
+            >
+              arrow_back_ios
             </button>
-            <h3 className="text-xl font-bold mb-6">Edit Profile</h3>
+            <h1 className="font-headline text-2xl font-black uppercase tracking-tighter text-[#9B5DE5]">EDIT PROFILE</h1>
+          </div>
+          <DriverImageBubble borderClass="border-secondary" src={editVehicleImage || driverImage} />
+        </div>
+      </header>
 
-            <div className="space-y-4">
-              <div>
-                <label className="text-xs font-bold text-gray-500 uppercase ml-1">Full Name</label>
-                <input type="text" value={editFormData.name} onChange={e => setEditFormData({ ...editFormData, name: e.target.value })} className="w-full bg-gray-100 p-3 rounded-xl font-bold border-none focus:ring-2 focus:ring-[var(--driver-primary)]" />
-              </div>
-              <div>
-                <label className="text-xs font-bold text-gray-500 uppercase ml-1">Vehicle Number</label>
-                <input type="text" value={editFormData.vehicleNo} onChange={e => setEditFormData({ ...editFormData, vehicleNo: e.target.value })} className="w-full bg-gray-100 p-3 rounded-xl font-bold border-none focus:ring-2 focus:ring-[var(--driver-primary)]" />
-              </div>
-              <div>
-                <label className="text-xs font-bold text-gray-500 uppercase ml-1">Vehicle Type</label>
+      <main className="mx-auto max-w-md px-6 pb-32 pt-24">
+        <section className="mb-8 rounded-[2.2rem] bg-night-surface-low p-8 shadow-[8px_8px_0_0_#131313]">
+          <div className="mb-8 flex flex-col items-center text-center">
+            <div className="mb-4 h-36 w-36 overflow-hidden rounded-[2rem] border-4 border-[#0ebdfc] bg-night-surface-high shadow-[0_0_28px_rgba(14,189,252,0.25)]">
+              {editVehicleImage || driverImage ? (
+                <img alt={editName || user?.name || 'Vehicle'} className="h-full w-full object-cover" src={editVehicleImage || driverImage} />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center">
+                  <span className="material-symbols-outlined text-6xl text-white/40">directions_car</span>
+                </div>
+              )}
+            </div>
+
+            <label className="cursor-pointer rounded-full bg-[#0ebdfc] px-5 py-3 font-headline text-sm font-bold uppercase tracking-widest text-[#062533] shadow-[0_6px_0_0_#00394e] transition-all active:translate-y-[2px] active:shadow-[0_3px_0_0_#00394e]">
+              Upload Vehicle Pic
+              <input aria-label="Upload vehicle photo" className="hidden" type="file" accept="image/*" onChange={loadVehicleImage} />
+            </label>
+            <p className="mt-3 text-xs uppercase tracking-[0.2em] text-night-text-muted">This photo appears on your driver profile and route cards.</p>
+          </div>
+
+          <div className="space-y-5">
+            <div>
+              <label className="mb-2 block font-label text-[10px] uppercase tracking-[0.28em] text-[#0ebdfc]">Driver Name</label>
+              <input
+                value={editName}
+                onChange={(event) => setEditName(event.target.value)}
+                placeholder="Enter driver name"
+                className="w-full rounded-full border border-white/6 bg-night-surface-high px-5 py-4 text-base text-white outline-none transition-colors placeholder:text-night-text-muted focus:border-[#9B5DE5]"
+              />
+            </div>
+
+            <div>
+              <label className="mb-2 block font-label text-[10px] uppercase tracking-[0.28em] text-[#0ebdfc]">Mobile Number</label>
+              <input
+                value={editMobile}
+                onChange={(event) => setEditMobile(event.target.value)}
+                placeholder="Enter driver mobile number"
+                inputMode="numeric"
+                className="w-full rounded-full border border-white/6 bg-night-surface-high px-5 py-4 text-base text-white outline-none transition-colors placeholder:text-night-text-muted focus:border-[#9B5DE5]"
+              />
+            </div>
+
+            <div>
+              <label className="mb-2 block font-label text-[10px] uppercase tracking-[0.28em] text-[#0ebdfc]">Vehicle Plate</label>
+              <input
+                value={editVehicleNo}
+                onChange={(event) => setEditVehicleNo(event.target.value)}
+                placeholder="Enter vehicle plate"
+                className="w-full rounded-full border border-white/6 bg-night-surface-high px-5 py-4 text-base uppercase text-white outline-none transition-colors placeholder:text-night-text-muted focus:border-[#9B5DE5]"
+              />
+            </div>
+
+            <div>
+              <label className="mb-2 block font-label text-[10px] uppercase tracking-[0.28em] text-[#0ebdfc]">Vehicle Type</label>
+              <div className="rounded-full border border-white/6 bg-night-surface-high px-5 py-1">
                 <select
-                  className="w-full bg-gray-100 p-3 rounded-xl font-bold border-none focus:ring-2 focus:ring-[var(--driver-primary)]"
-                  value={editFormData.vehicleType}
-                  onChange={e => setEditFormData({ ...editFormData, vehicleType: e.target.value })}
+                  value={editVehicleType}
+                  onChange={(event) => setEditVehicleType(event.target.value)}
+                  className="w-full bg-transparent py-3 text-base text-white outline-none"
                 >
-                  {Object.keys(VEHICLE_WHITELIST).map(type => (
-                    <option key={type} value={type}>{type}</option>
+                  {VEHICLES.map((vehicle) => (
+                    <option key={vehicle.type} value={vehicle.type} className="text-black">
+                      {vehicle.type}
+                    </option>
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="text-xs font-bold text-gray-500 uppercase ml-1">Mobile Number</label>
-                <input type="tel" value={editFormData.mobile} onChange={e => setEditFormData({ ...editFormData, mobile: e.target.value })} className="w-full bg-gray-100 p-3 rounded-xl font-bold border-none focus:ring-2 focus:ring-[var(--driver-primary)]" />
-                {editFormData.mobile !== user?.mobile && (
-                  <p className="text-[10px] text-orange-500 mt-1 font-bold flex items-center gap-1"><AlertCircle size={10} /> Verification required</p>
-                )}
+            </div>
+          </div>
+        </section>
+
+        <div className="space-y-4">
+          <button
+            onClick={saveDriverProfile}
+            className="flex w-full items-center justify-center gap-3 rounded-full bg-[#F15BB5] py-5 font-headline text-xl font-bold text-[#2a0920] shadow-[0_6px_0_0_#8f2f6b] active:translate-y-1 active:shadow-none"
+          >
+            <span className="material-symbols-outlined">save</span>
+            SAVE DETAILS
+          </button>
+          <button
+            onClick={() => setView('profile')}
+            className="flex w-full items-center justify-center gap-3 rounded-full border border-white/8 bg-night-surface-high py-4 font-headline text-base font-bold text-white transition-transform active:scale-95"
+          >
+            <span className="material-symbols-outlined">close</span>
+            CANCEL
+          </button>
+        </div>
+      </main>
+    </div>
+  );
+
+  const BottomNav = () => {
+    const items = [
+      { id: 'home', label: 'Home', icon: 'directions_car' },
+      { id: 'trips', label: 'Trips', icon: 'map' },
+      { id: 'alerts', label: 'Alerts', icon: 'notifications' },
+      { id: 'profile', label: 'Profile', icon: 'person' },
+    ] as const;
+
+    return (
+      <nav className="fixed bottom-0 left-0 z-50 h-24 w-full rounded-t-[3rem] bg-[#131313] px-4 pb-4 shadow-[0_-4px_0_0_#1f2020]">
+        <div className="mx-auto flex h-full max-w-md items-center justify-around">
+          {items.map((item) => {
+            const isActive = view === item.id || (view === 'editProfile' && item.id === 'profile');
+            return (
+              <button
+                key={item.id}
+                onClick={() => setView(item.id)}
+                className={`flex flex-col items-center justify-center rounded-full px-4 py-2 transition-all duration-150 active:scale-90 ${
+                  isActive ? 'bg-[#9B5DE5] text-white shadow-[0_6px_0_0_#6f3bc0]' : 'text-white/40 hover:bg-[#1f2020]'
+                }`}
+              >
+                <span className="material-symbols-outlined" style={isActive ? { fontVariationSettings: "'FILL' 1" } : undefined}>
+                  {item.icon}
+                </span>
+                <span className="mt-1 font-label text-[10px] font-bold uppercase tracking-widest">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    );
+  };
+
+  return (
+    <>
+      {view === 'home' && <DashboardView />}
+      {view === 'trips' && <TripsView />}
+      {view === 'alerts' && <AlertsView />}
+      {view === 'profile' && <ProfileView />}
+      {view === 'editProfile' && <EditProfileView />}
+      <BottomNav />
+
+      {view === 'home' && showMobileFilters && (
+        <div className="fixed inset-0 z-[75] lg:hidden">
+          <button
+            className="absolute inset-0 bg-black/65 backdrop-blur-[2px]"
+            onClick={() => setShowMobileFilters(false)}
+            aria-label="Close filter drawer"
+          />
+          <div className="absolute left-0 top-0 h-full w-[88%] max-w-[340px] animate-[slideInLeft_220ms_ease-out] overflow-y-auto pt-20">
+            <RouteFiltersPanel mobile />
+          </div>
+        </div>
+      )}
+
+      {showPublishModal && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 px-4 backdrop-blur-sm">
+          <div className="w-full max-w-md overflow-hidden rounded-[2rem] border border-white/10 bg-night-surface-low shadow-2xl">
+            <div className="bg-[#131313] p-6">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="font-label text-[10px] uppercase tracking-widest text-[#0ebdfc]">New Marketplace Route</p>
+                  <h3 className="font-headline text-3xl font-bold text-white">Publish Departure</h3>
+                </div>
+                <button onClick={() => setShowPublishModal(false)} className="material-symbols-outlined text-white/60">
+                  close
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-5 p-6">
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+                <label className="rounded-2xl bg-night-surface-high p-4">
+                  <span className="mb-2 block font-label text-[10px] uppercase tracking-widest text-night-text-muted">From</span>
+                  <select
+                    value={publishDraft.from}
+                    onChange={(event) => {
+                      const from = event.target.value;
+                      setPublishDraft((current) => ({
+                        ...current,
+                        from,
+                        to: current.to === from ? CITIES.find((city) => city !== from) || current.to : current.to,
+                      }));
+                    }}
+                    className="w-full bg-transparent font-headline text-xl font-bold text-white outline-none"
+                  >
+                    {CITIES.map((city) => (
+                      <option key={city} value={city} className="text-black">
+                        {city}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <span className="material-symbols-outlined text-[#0ebdfc]">arrow_forward</span>
+
+                <label className="rounded-2xl bg-night-surface-high p-4">
+                  <span className="mb-2 block font-label text-[10px] uppercase tracking-widest text-night-text-muted">To</span>
+                  <select
+                    value={publishDraft.to}
+                    onChange={(event) => setPublishDraft((current) => ({ ...current, to: event.target.value }))}
+                    className="w-full bg-transparent font-headline text-xl font-bold text-white outline-none"
+                  >
+                    {CITIES.filter((city) => city !== publishDraft.from).map((city) => (
+                      <option key={city} value={city} className="text-black">
+                        {city}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
 
-              {otpSent && (
-                <div className="animate-in slide-in-from-top duration-300">
-                  <label className="text-xs font-bold text-gray-500 uppercase ml-1">Enter OTP (Mock: 123456)</label>
-                  <input type="text" value={otp} onChange={e => setOtp(e.target.value)} className="w-full bg-yellow-50 p-3 rounded-xl font-bold border-2 border-yellow-400 text-center tracking-widest text-xl" placeholder="XXXXXX" />
-                </div>
-              )}
+              <div className="grid grid-cols-[1.2fr_1fr] gap-4">
+                <label className="rounded-2xl bg-night-surface-high p-4">
+                  <span className="mb-2 block font-label text-[10px] uppercase tracking-widest text-night-text-muted">Departure Date</span>
+                  <input
+                    type="date"
+                    value={publishDraft.date}
+                    onChange={(event) => setPublishDraft((current) => ({ ...current, date: event.target.value }))}
+                    className="w-full bg-transparent font-headline text-xl font-bold text-white outline-none"
+                  />
+                </label>
 
-              <button onClick={handleProfileUpdate} className="w-full bg-black text-white py-4 rounded-xl font-bold text-lg shadow-lg hover:bg-gray-800 transition mt-4">
-                {otpSent ? 'Verify & Update' : 'Save Changes'}
+                <label className="rounded-2xl bg-night-surface-high p-4">
+                  <span className="mb-2 block font-label text-[10px] uppercase tracking-widest text-night-text-muted">Time</span>
+                  <select
+                    value={publishDraft.time}
+                    onChange={(event) => setPublishDraft((current) => ({ ...current, time: event.target.value }))}
+                    className="w-full bg-transparent font-headline text-xl font-bold text-white outline-none"
+                  >
+                    {timeOptions.map((option) => (
+                      <option key={option} value={option} className="text-black">
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="rounded-2xl bg-night-surface-high p-5">
+                <div className="mb-3 flex items-center justify-between">
+                  <div>
+                    <p className="font-label text-[10px] uppercase tracking-widest text-[#0ebdfc]">Vehicle on this route</p>
+                    <h4 className="font-headline text-2xl font-bold text-white">{user?.vehicleType}</h4>
+                  </div>
+                  <span className="rounded-full bg-[#9B5DE5] px-3 py-1 font-label text-[10px] uppercase tracking-widest text-white">
+                    {VEHICLES.find((vehicle) => vehicle.type === user?.vehicleType)?.seats || 0} seats
+                  </span>
+                </div>
+                <p className="text-sm text-night-text-muted">
+                  This route will go live instantly in the passenger marketplace with exact-seat booking enabled.
+                </p>
+              </div>
+
+              <button
+                onClick={handlePublish}
+                className="w-full rounded-full bg-[#F15BB5] py-4 font-headline text-lg font-bold text-[#2a0920] shadow-[0_8px_0_0_#8f2f6b] active:translate-y-1 active:shadow-[0_4px_0_0_#8f2f6b]"
+              >
+                Publish Route
               </button>
             </div>
           </div>
         </div>
       )}
-    </div>
+    </>
   );
-}
+};
+
+

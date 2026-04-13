@@ -14,7 +14,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 
-const COLLECTIONS = ["users", "trips", "rideOffers", "payments"];
+const COLLECTIONS = ["users", "trips", "rideOffers"];
 
 const clearCollection = async (collectionName) => {
     try {

@@ -26,3 +26,33 @@ dist-ssr
 # Binaries
 git-installer.exe
 *.exe
+
+# Local mobile / build tooling
+.android-sdk/
+.edge-preview-runtime/
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/build/
+android/local.properties
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+
+# Local previews, screenshots, temp artifacts
+test-results/
+tmp-*.png
+tmp-*.mjs
+preview-*.png
+landing-*.png
+mobile-*.png
+apk-download-qr.png
+vite-preview.log
+
+# Environment / Firebase local config
+.firebaserc
+firebase-debug.log
+
+# Local data / design sources
+data/shared-store.json
+stitch_prd/

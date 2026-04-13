@@ -1,32 +1,26 @@
-export type UserRole = 'passenger' | 'owner' | 'admin';
+export type UserRole = 'passenger' | 'owner';
 
-export type TripStatus = 'BOOKED' | 'WAITING_CONFIRMATION' | 'CONFIRMED' | 'EN_ROUTE' | 'ARRIVED' | 'COMPLETED' | 'CANCELLED';
+export type TripStatus = 'BOOKED' | 'EN_ROUTE' | 'ARRIVED' | 'COMPLETED' | 'CANCELLED';
+export type NotificationTone = 'info' | 'success' | 'warning' | 'promo' | 'primary';
 
 export interface User {
-  uid?: string; // Firebase Auth UID
+  uid?: string;
   name: string;
   mobile: string;
   role: UserRole;
+  email?: string;
+  license?: string;
+  avatar?: string;
   vehicleNo?: string;
   vehicleType?: string;
-  profileImage?: string;
-  verificationStatus?: 'pending' | 'verified' | 'rejected' | 'none';
-  documents?: {
-    dl?: string;
-    rc?: string;
-    insurance?: string;
-    vehicleFront?: string;
-    vehicleBack?: string;
-  };
-  walletBalance?: number;
-  escrowBalance?: number;
+  vehicleImage?: string;
+  authSource?: 'local' | 'firebase';
 }
 
 export interface VehicleDef {
   type: string;
-  rateMultiplier: number;
   seats: number;
-  layout: number[]; // e.g., [1, 3, 3] for rows
+  layout: number[];
   image: string;
 }
 
@@ -44,46 +38,40 @@ export interface ChatMessage {
 }
 
 export interface RideOffer {
-  id: string; // Changed to string for Firestore
+  id: number;
   driverName: string;
-  driverId: string; // mobile or auth uid
-  driverMobile?: string; // Added for direct access
+  driverId: string;
+  driverImage?: string;
   vehicleNo: string;
   vehicleType: string;
   from: string;
   to: string;
   date: string;
   time: string;
-  pricePerSeat: number;
   totalSeats: number;
-  activeSeats?: number[]; // indices of seats active for booking
-  bookedSeats: number[]; // Indices of booked seats
+  bookedSeats: number[];
+  blockedSeats: number[];
   rating: number;
-  seatPrices?: { [seatIndex: number]: number }; // Custom price per seat
-  createdAt?: number; // Timestamp for sorting
-  status?: 'OPEN' | 'EN_ROUTE' | 'COMPLETED'; // Lifecycle status
 }
 
 export interface Trip {
-  id: string; // Changed to string for Firestore
+  id: number;
   from: string;
   to: string;
   date: string;
-  cost: number;
   status: TripStatus;
-  passengerId: string; // Passenger Name
-  passengerUid?: string; // Auth UID
+  passengerId: string;
   passengerMobile?: string;
   driverName: string;
-  driverMobile?: string; // Added for direct access
+  driverId?: string;
+  driverImage?: string;
   vehicleNo: string;
   vehicleType: string;
   seats: number[];
   messages: ChatMessage[];
-  offerId?: string; // Changed to string
+  offerId?: number;
   userRating?: number;
-  paymentRequested?: boolean;
-  completedAt?: number;
+  createdAt: number;
 }
 
 export interface RouteDef {
@@ -91,4 +79,16 @@ export interface RouteDef {
   from: string;
   to: string;
   dist: string;
+}
+
+export interface AppNotification {
+  id: string;
+  audience: 'all' | UserRole;
+  userMobile?: string;
+  title: string;
+  body: string;
+  tone: NotificationTone;
+  timestamp: number;
+  tripId?: number;
+  offerId?: number;
 }

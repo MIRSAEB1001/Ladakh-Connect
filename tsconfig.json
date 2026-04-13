@@ -25,5 +25,21 @@
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  "include": [
+    "App.tsx",
+    "index.tsx",
+    "constants.ts",
+    "firebase.ts",
+    "types.ts",
+    "setupTests.ts",
+    "components/**/*.tsx",
+    "context/**/*.tsx"
+  ],
+  "exclude": [
+    "dist",
+    "node_modules",
+    "src",
+    "stitch_prd"
+  ]
 }

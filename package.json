@@ -5,14 +5,18 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "shared-store": "node shared-store-server.mjs",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "vitest"
+    "test": "vitest",
+    "cleanup:demo": "node cleanup_demo_data.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^8.3.0",
+    "@capacitor/cli": "^8.3.0",
+    "@capacitor/core": "^8.3.0",
     "firebase": "^12.6.0",
     "lucide-react": "^0.555.0",
-    "razorpay": "^2.9.6",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

@@ -47,8 +47,6 @@ const seedDriver = async () => {
             vehicleNo: "JK-01-AB-1234",
             vehicleType: "Toyota Innova",
             verificationStatus: "verified", // Auto-verify for testing
-            walletBalance: 0,
-            escrowBalance: 0,
             documents: {
                 dl: "https://via.placeholder.com/150",
                 rc: "https://via.placeholder.com/150",

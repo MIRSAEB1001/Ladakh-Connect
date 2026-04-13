@@ -5,10 +5,9 @@ interface DatePickerProps {
   label: string;
   selectedDate: string;
   onDateSelect: (date: string) => void;
-  isDark?: boolean;
 }
 
-export const DatePicker: React.FC<DatePickerProps> = ({ label, selectedDate, onDateSelect, isDark = false }) => {
+export const DatePicker: React.FC<DatePickerProps> = ({ label, selectedDate, onDateSelect }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [currentMonth, setCurrentMonth] = useState(new Date(selectedDate || new Date()));
 
@@ -36,7 +35,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({ label, selectedDate, onD
     const startDay = firstDayOfMonth(currentMonth);
     const blanks = Array(startDay).fill(null);
     const days = Array.from({ length: totalDays }, (_, i) => i + 1);
-
+    
     return [...blanks, ...days];
   };
 
@@ -45,26 +44,26 @@ export const DatePicker: React.FC<DatePickerProps> = ({ label, selectedDate, onD
   const displayDate = dateObj.toLocaleDateString('en-GB', {
     day: 'numeric', month: 'short', year: '2-digit'
   });
-
+  
   const displayDayName = dateObj.toLocaleDateString('en-GB', {
     weekday: 'long'
   });
 
   return (
     <div className="relative">
-      <div
+      <div 
         onClick={() => setIsOpen(true)}
         className="cursor-pointer"
       >
         <span className="text-[10px] text-gray-400 font-bold tracking-wider uppercase mb-1 block flex items-center gap-1">
-          {label}
+             {label}
         </span>
         <div className="flex items-baseline gap-2">
-          <span className={`font-bold text-xl ${isDark ? 'text-white' : 'text-gray-800'}`}>{displayDate.split(' ')[0]}</span>
-          <span className={`text-lg font-medium ${isDark ? 'text-gray-200' : 'text-gray-600'}`}>{displayDate.split(' ')[1]}</span>
-          <span className={`text-lg ${isDark ? 'text-gray-400' : 'text-gray-400'}`}>'{displayDate.split(' ')[2]}</span>
+          <span className="font-bold text-xl text-gray-800">{displayDate.split(' ')[0]}</span>
+          <span className="text-lg font-medium text-gray-600">{displayDate.split(' ')[1]}</span>
+          <span className="text-lg text-gray-400">'{displayDate.split(' ')[2]}</span>
         </div>
-        <p className={`text-xs mt-0.5 ${isDark ? 'text-gray-400' : 'text-gray-400'}`}>{displayDayName}</p>
+        <p className="text-xs text-gray-400 mt-0.5">{displayDayName}</p>
       </div>
 
       {/* Modal/Popup */}
@@ -77,7 +76,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({ label, selectedDate, onD
                 <X size={20} />
               </button>
             </div>
-
+            
             <div className="p-4">
               <div className="flex justify-between items-center mb-4">
                 <button onClick={prevMonth} className="p-2 hover:bg-gray-100 rounded-full text-gray-600">
@@ -100,12 +99,12 @@ export const DatePicker: React.FC<DatePickerProps> = ({ label, selectedDate, onD
               <div className="grid grid-cols-7 gap-1">
                 {renderCalendar().map((day, idx) => {
                   if (!day) return <div key={idx} className="h-10"></div>;
-
+                  
                   const dateToCheck = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), day);
                   // Fix date string comparison by resetting hours
                   const today = new Date();
-                  today.setHours(0, 0, 0, 0);
-
+                  today.setHours(0,0,0,0);
+                  
                   const offset = dateToCheck.getTimezoneOffset();
                   const localDate = new Date(dateToCheck.getTime() - (offset * 60 * 1000));
                   const dateStr = localDate.toISOString().split('T')[0];
@@ -131,8 +130,8 @@ export const DatePicker: React.FC<DatePickerProps> = ({ label, selectedDate, onD
                   );
                 })}
               </div>
-
-              <button
+              
+              <button 
                 onClick={() => setIsOpen(false)}
                 className="w-full mt-6 py-3 rounded-xl bg-gray-100 text-gray-600 font-bold hover:bg-gray-200"
               >

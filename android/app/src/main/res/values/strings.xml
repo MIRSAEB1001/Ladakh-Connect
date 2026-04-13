@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Ladakh Connect</string>
+    <string name="title_activity_main">Ladakh Connect</string>
+    <string name="package_name">com.ladakh.connect</string>
+    <string name="custom_url_scheme">com.ladakh.connect</string>
+</resources>

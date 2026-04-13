@@ -1,579 +1,705 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { ChevronRight, ChevronLeft, ShieldCheck, Loader2, ArrowRight, MapPin, AlertCircle, RefreshCw, Copy, ExternalLink, Lock, Eye, EyeOff } from 'lucide-react';
+import React, { ChangeEvent, ReactNode, useState } from 'react';
 import { VEHICLES } from '../../constants';
 import { useApp } from '../../context/AppContext';
-import { auth, db } from '../../firebase';
-import { RecaptchaVerifier, signInWithPhoneNumber, signInWithPopup, ConfirmationResult, signOut } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { BrandLockup } from '../common/Brand';
+import type { UserRole } from '../../types';
 
-declare global {
-  interface Window {
-    recaptchaVerifier: RecaptchaVerifier | null;
-  }
-}
+type AuthScreen = 'home' | 'passenger' | 'driver' | 'login';
+type Feedback = { tone: 'error' | 'info'; message: string } | null;
+
+const emptyPassenger = { name: '', email: '', mobile: '', password: '', confirmPassword: '', avatar: '', acceptedTerms: false };
+const emptyDriver = {
+  name: '',
+  mobile: '',
+  license: '',
+  vehicleModel: '',
+  vehicleNo: '',
+  password: '',
+  confirmPassword: '',
+  vehicleImage: '',
+  acceptedTerms: false,
+};
+const emptyLogin = { identifier: '', password: '' };
+
+const normalizeVehicleType = (value: string) => {
+  const lowered = value.toLowerCase();
+  return (
+    VEHICLES.find((vehicle) => lowered.includes(vehicle.type.toLowerCase()))?.type ||
+    VEHICLES.find((vehicle) => lowered.includes('crysta') && vehicle.type === 'Innova Crysta')?.type ||
+    VEHICLES.find((vehicle) => lowered.includes('innova') && vehicle.type === 'Toyota Innova')?.type ||
+    VEHICLES.find((vehicle) => lowered.includes('traveler') && vehicle.type === 'Tempo Traveler')?.type ||
+    'Toyota Innova'
+  );
+};
+
+const fileToDataUrl = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Unable to read image.'));
+    reader.readAsDataURL(file);
+  });
+
+const FeedbackBanner = ({ feedback }: { feedback: Feedback }) =>
+  feedback ? (
+    <div
+      className={`flex items-start gap-3 rounded-2xl border px-4 py-3 text-sm ${
+        feedback.tone === 'error'
+          ? 'border-[#f15bb5]/50 bg-[#2a1016] text-[#ffd3ec]'
+          : 'border-[#00bbf9]/50 bg-[#0d2230] text-[#d5f5ff]'
+      }`}
+    >
+      <span className="material-symbols-outlined">{feedback.tone === 'error' ? 'error' : 'info'}</span>
+      <span>{feedback.message}</span>
+    </div>
+  ) : null;
+
+const Field = ({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) => (
+  <label className="block">
+    <span className="mb-2 block text-[11px] font-bold uppercase tracking-[0.28em] text-[#00bbf9]">{label}</span>
+    {children}
+  </label>
+);
+
+const Shell = ({
+  title,
+  eyebrow,
+  subtitle,
+  feedback,
+  onBack,
+  children,
+}: {
+  title: string;
+  eyebrow: string;
+  subtitle: string;
+  feedback: Feedback;
+  onBack: () => void;
+  children: ReactNode;
+}) => (
+  <div className="min-h-screen bg-[#0a0a0a] px-6 pb-12 pt-8 text-white">
+    <div className="mx-auto max-w-md">
+      <div className="flex items-center justify-between">
+        <button className="flex h-12 w-12 items-center justify-center rounded-full bg-[#171717] text-[#9b5de5]" type="button" onClick={onBack}>
+          <span className="material-symbols-outlined">arrow_back</span>
+        </button>
+        <BrandLockup centered showCaption size="sm" />
+        <div className="h-12 w-12" />
+      </div>
+      <div className="mt-10">
+        <p className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#00bbf9]">{eyebrow}</p>
+        <h1 className="mt-3 font-headline text-4xl font-bold leading-tight">{title}</h1>
+        <p className="mt-3 text-sm leading-6 text-white/70">{subtitle}</p>
+      </div>
+      <div className="mt-6">
+        <FeedbackBanner feedback={feedback} />
+      </div>
+      <div className="mt-6 space-y-5">{children}</div>
+    </div>
+  </div>
+);
+
+const UploadButton = ({
+  id,
+  title,
+  subtitle,
+  image,
+  icon,
+  accent,
+  onChange,
+}: {
+  id: string;
+  title: string;
+  subtitle: string;
+  image?: string;
+  icon: string;
+  accent: string;
+  onChange: (event: ChangeEvent<HTMLInputElement>) => void;
+}) => (
+  <>
+    <input accept="image/*" className="hidden" id={id} type="file" onChange={onChange} />
+    <button className="relative w-full overflow-hidden rounded-[2rem] border border-white/10 p-6 text-left shadow-[0_10px_0_0_#121212]" type="button" onClick={() => document.getElementById(id)?.click()}>
+      {image ? (
+        <>
+          <img alt={title} className="absolute inset-0 h-full w-full object-cover opacity-55" src={image} />
+          <div className="absolute inset-0 bg-gradient-to-t from-black via-black/55 to-transparent" />
+        </>
+      ) : (
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(155,93,229,.35),transparent_35%),radial-gradient(circle_at_bottom_right,rgba(0,187,249,.25),transparent_35%),linear-gradient(180deg,#1c1c1c_0%,#121212_100%)]" />
+      )}
+      <div className="relative z-10 flex items-center gap-4">
+        <div className={`flex h-16 w-16 items-center justify-center rounded-2xl ${accent}`}>
+          <span className="material-symbols-outlined text-3xl text-black" style={{ fontVariationSettings: "'FILL' 1" }}>
+            {icon}
+          </span>
+        </div>
+        <div>
+          <p className="font-headline text-lg font-bold">{title}</p>
+          <p className="mt-1 text-sm text-white/70">{subtitle}</p>
+        </div>
+      </div>
+    </button>
+  </>
+);
+
+const LandingHeroIllustration = () => (
+  <svg aria-hidden="true" className="landing-hero-snow-art" viewBox="0 0 360 210" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="snow-peak-main" x1="180" x2="180" y1="12" y2="170" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stopColor="#1b1522" />
+        <stop offset="1" stopColor="#09090c" />
+      </linearGradient>
+      <linearGradient id="snow-peak-shadow" x1="180" x2="180" y1="36" y2="182" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stopColor="#24173b" />
+        <stop offset="1" stopColor="#09090c" />
+      </linearGradient>
+      <linearGradient id="snow-cap" x1="180" x2="180" y1="20" y2="92" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stopColor="#f7fbff" />
+        <stop offset=".58" stopColor="#b8f5ff" />
+        <stop offset="1" stopColor="#43e9e1" />
+      </linearGradient>
+      <filter id="snow-glow" x="-20%" y="-20%" width="140%" height="140%">
+        <feDropShadow dx="0" dy="0" stdDeviation="14" floodColor="#6e2bc6" floodOpacity=".5" />
+      </filter>
+    </defs>
+
+    <rect x="0" y="0" width="360" height="210" rx="24" fill="transparent" />
+    <path
+      d="M16 162 80 92l22 28 28-40 34 46 58-68 74 88 48-54v84H16Z"
+      fill="url(#snow-peak-shadow)"
+      filter="url(#snow-glow)"
+      opacity=".92"
+    />
+    <path d="M16 162 80 92l22 28 28-40 34 46 58-68 74 88 48-54v84H16Z" fill="url(#snow-peak-main)" />
+    <path d="m66 107 18-24 18 24Zm62 7 14-18 14 18Zm100-26 26-34 28 34Z" fill="url(#snow-cap)" />
+    <path d="m59 113 23-30 22 30Zm66 7 16-21 16 21Zm98-25 31-41 34 41Z" fill="#ffffff" opacity=".72" />
+    <path
+      d="M34 184c30-5 57-7 85-7 37 0 76 4 108 4 44 0 79-6 109-10"
+      fill="none"
+      stroke="#1cd98f"
+      strokeDasharray="7 7"
+      strokeLinecap="round"
+      strokeWidth="2.5"
+    />
+    <g className="landing-hero-vehicle">
+      <circle cx="258" cy="177" r="12" fill="#0f1113" stroke="#1cd98f" strokeWidth="2.5" />
+      <path d="M252 178h12l2-5h-16Zm2 2a2 2 0 1 0 0 .01Zm8 0a2 2 0 1 0 0 .01Z" fill="#1cd98f" />
+    </g>
+  </svg>
+);
+
+const LandingBrand = () => (
+  <BrandLockup showCaption size="md" />
+);
+
+const landingPlaceSpotlights = [
+  {
+    name: 'Pangong Lake',
+    category: 'Lakes',
+    image: '/places/pangong-lake.jpg',
+    blurb: 'Lakefront day booking board for rides and scenic drop plans.',
+  },
+  {
+    name: 'Zanskar',
+    category: 'Valleys',
+    image: '/places/zanskar.jpg',
+    blurb: 'High-altitude departures and stay-linked route planning.',
+  },
+  {
+    name: 'Shanti Stupa',
+    category: 'Landmarks',
+    image: '/places/shanti-stupa.jpg',
+    blurb: 'Short city hops and viewpoint access around Leh.',
+  },
+  {
+    name: 'Nubra Valley',
+    category: 'Valleys',
+    image: '/places/nubra-valley.jpg',
+    blurb: 'Desert valley route booking with cleaner seat previews.',
+  },
+];
+
+const landingPlaceFilters = ['All Places', 'Lakes', 'Valleys', 'Landmarks'] as const;
+
+const landingPopularRoutes = [
+  {
+    route: 'Leh → Nubra',
+    label: 'Trending Route',
+    badge: '4 Seats',
+    note: '4 seats left in shared SUV',
+    accent: '#fee440',
+  },
+  {
+    route: 'Leh → Kargil',
+    label: 'Mountain Link',
+    badge: '6 Seats',
+    note: 'Morning departure in Innova Crysta',
+    accent: '#9b5de5',
+  },
+  {
+    route: 'Kargil → Srinagar',
+    label: 'Valley Run',
+    badge: '5 Seats',
+    note: 'Scenic corridor with shared bookings',
+    accent: '#0ebdfc',
+  },
+];
 
 export const LoginScreen: React.FC = () => {
-  const { login, loginWithPassword, setupPassword, resetPassword } = useApp();
-  const [view, setView] = useState<'WELCOME' | 'LOGIN' | 'REGISTER_PASSENGER' | 'REGISTER_DRIVER' | 'FORGOT_PASSWORD'>('WELCOME');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { login, registerDriver, registerPassenger } = useApp();
+  const [screen, setScreen] = useState<AuthScreen>('home');
+  const [loginRole, setLoginRole] = useState<UserRole>('passenger');
+  const [placeFilter, setPlaceFilter] = useState<(typeof landingPlaceFilters)[number]>('All Places');
+  const [feedback, setFeedback] = useState<Feedback>(null);
+  const [passenger, setPassenger] = useState(emptyPassenger);
+  const [driver, setDriver] = useState(emptyDriver);
+  const [credentials, setCredentials] = useState(emptyLogin);
+  const [submitting, setSubmitting] = useState(false);
 
-  // Form State
-  const [mobile, setMobile] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [otp, setOtp] = useState(['', '', '', '', '', '']);
-  const [name, setName] = useState('');
-  const [vehicleNo, setVehicleNo] = useState('');
-  const [vehicleType, setVehicleType] = useState(VEHICLES[0].type);
-  const [otpVerified, setOtpVerified] = useState(false);
-
-  // Firebase State
-  const [confirmResult, setConfirmResult] = useState<ConfirmationResult | null>(null);
-  const verifierRef = useRef<RecaptchaVerifier | null>(null);
-
-  // Initialize Recaptcha
-  useEffect(() => {
-    const initRecaptcha = async () => {
-      if (!auth) return;
-      const container = document.getElementById('recaptcha-container');
-      if (!container) return;
-
-      try {
-        if (window.recaptchaVerifier) {
-          try {
-            window.recaptchaVerifier.clear();
-          } catch (e) { }
-          window.recaptchaVerifier = null;
-        }
-
-        const verifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
-          'size': 'invisible',
-          'callback': () => {
-            console.log("Recaptcha solved automatically");
-          },
-          'expired-callback': () => {
-            setError("Security check expired. Please refresh the page.");
-            setLoading(false);
-          }
-        });
-
-        await verifier.render();
-        window.recaptchaVerifier = verifier;
-        verifierRef.current = verifier;
-
-      } catch (err) {
-        console.error("Recaptcha Init Error", err);
-      }
-    };
-
-    const timer = setTimeout(initRecaptcha, 1000);
-
-    return () => {
-      clearTimeout(timer);
-      if (window.recaptchaVerifier) {
-        try {
-          window.recaptchaVerifier.clear();
-        } catch (e) { }
-        window.recaptchaVerifier = null;
-      }
-    };
-  }, []);
-
-  const resetState = () => {
-    setMobile('');
-    setPassword('');
-    setOtp(['', '', '', '', '', '']);
-    setName('');
-    setVehicleNo('');
-    setConfirmResult(null);
-    setOtpVerified(false);
-    setError(null);
-    setLoading(false);
+  const openScreen = (next: AuthScreen, nextFeedback: Feedback = null) => {
+    setScreen(next);
+    setFeedback(nextFeedback);
   };
 
-  const handleSendOtp = async () => {
-    if (mobile.length !== 10) {
-      setError("Please enter a valid 10-digit mobile number");
+  const loadImage = async (event: ChangeEvent<HTMLInputElement>, setter: (value: string) => void) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setFeedback({ tone: 'error', message: 'Please choose an image file.' });
+      event.target.value = '';
       return;
     }
-    setError(null);
-    setLoading(true);
-
-    if (mobile === '9999999999') {
-      setConfirmResult({} as any); // Dummy confirmation result
-      setLoading(false);
-      return;
-    }
-
     try {
-      if (!verifierRef.current) {
-        throw new Error("Recaptcha not initialized");
-      }
-      const confirmation = await signInWithPhoneNumber(auth, `+91${mobile}`, verifierRef.current);
-      setConfirmResult(confirmation);
-    } catch (err: any) {
-      console.error("OTP Error", err);
-      setError(err.message || "Failed to send OTP. Try again.");
-      if (err.code === 'auth/invalid-app-credential') {
-        setError("Domain Blocked. Add localhost to Firebase Console.");
-      } else if (err.code === 'auth/billing-not-enabled') {
-        setError("SMS Limit Exceeded/Billing Required. Use Google Login or Mock Login.");
-      }
-    } finally {
-      setLoading(false);
+      setter(await fileToDataUrl(file));
+      setFeedback(null);
+    } catch {
+      setFeedback({ tone: 'error', message: 'That image could not be loaded. Please try another one.' });
     }
+    event.target.value = '';
   };
 
-  const handleVerifyOtp = async () => {
-    if (!confirmResult) return;
-    const otpString = otp.join('');
-    if (otpString.length !== 6) {
-      setError("Please enter valid 6-digit OTP");
+  const handleRegisterPassenger = async () => {
+    const name = passenger.name.trim();
+    const email = passenger.email.trim().toLowerCase();
+    const mobile = passenger.mobile.trim();
+    if (!name || !email || mobile.length < 10) {
+      setFeedback({ tone: 'error', message: 'Enter your name, email, and a valid mobile number.' });
       return;
     }
-
-    setLoading(true);
-
-    if (mobile === '9999999999') {
-      setOtpVerified(true);
-      setLoading(false);
+    if (passenger.password.length < 6) {
+      setFeedback({ tone: 'error', message: 'Create a password with at least 6 characters.' });
       return;
     }
-
-    try {
-      const credential = await confirmResult.confirm(otpString);
-
-      // Check if user already exists (Prevent Re-registration)
-      if (view.startsWith('REGISTER')) {
-        const userDocRef = doc(db, 'users', credential.user.uid);
-        const userDoc = await getDoc(userDocRef);
-
-        if (userDoc.exists()) {
-          const existingRole = userDoc.data().role;
-          const requestedRole = view === 'REGISTER_DRIVER' ? 'owner' : 'passenger';
-
-          await signOut(auth);
-
-          if (existingRole === 'passenger' && requestedRole === 'owner') {
-            setError("User already registered as passenger. Please login or use 'Forgot password'.");
-          } else if (existingRole === 'owner' && requestedRole === 'passenger') {
-            setError("User already registered as driver. Please login or use 'Forgot password'.");
-          } else {
-            setError("Account already registered. Please login or use 'Forgot password'.");
-          }
-
-          setLoading(false);
-          return;
-        }
-      }
-
-      setOtpVerified(true);
-      setLoading(false);
-    } catch (error: any) {
-      setLoading(false);
-      setError("Incorrect OTP. Please check.");
+    if (passenger.password !== passenger.confirmPassword) {
+      setFeedback({ tone: 'error', message: 'Passenger passwords do not match.' });
+      return;
     }
+    if (!passenger.acceptedTerms) {
+      setFeedback({ tone: 'error', message: 'Please accept the passenger safety terms.' });
+      return;
+    }
+    setSubmitting(true);
+    const result = await registerPassenger({
+      name,
+      email,
+      mobile,
+      password: passenger.password,
+      avatar: passenger.avatar || undefined,
+    });
+    setSubmitting(false);
+    if (!result.ok) {
+      setFeedback({ tone: 'error', message: result.error || 'Passenger registration failed.' });
+      return;
+    }
+    setFeedback(null);
   };
 
-  const handleLogin = async () => {
-    if (mobile.length !== 10 || !password) {
-      setError("Please enter Mobile Number and Password");
+  const handleRegisterDriver = async () => {
+    const name = driver.name.trim();
+    const mobile = driver.mobile.trim();
+    const license = driver.license.trim().toUpperCase();
+    const vehicleNo = driver.vehicleNo.trim().toUpperCase();
+    if (!name || mobile.length < 10 || !license || !driver.vehicleModel.trim() || !vehicleNo) {
+      setFeedback({ tone: 'error', message: 'Complete the full driver profile before continuing.' });
       return;
     }
-    setLoading(true);
-    try {
-      await loginWithPassword(mobile, password);
-      // AppContext will detect login and redirect
-    } catch (error: any) {
-      setLoading(false);
-      console.error("Login Error:", error);
-      if (error.message.includes("User not registered")) {
-        setError("User not found. register please");
-      } else {
-        setError("Invalid Credentials. Please check or reset password.");
-      }
+    if (driver.password.length < 6) {
+      setFeedback({ tone: 'error', message: 'Create a driver password with at least 6 characters.' });
+      return;
     }
+    if (driver.password !== driver.confirmPassword) {
+      setFeedback({ tone: 'error', message: 'Driver passwords do not match.' });
+      return;
+    }
+    if (!driver.acceptedTerms) {
+      setFeedback({ tone: 'error', message: 'Please accept the driver safety and route terms.' });
+      return;
+    }
+    setSubmitting(true);
+    const result = await registerDriver({
+      name,
+      mobile,
+      license,
+      vehicleNo,
+      vehicleType: normalizeVehicleType(driver.vehicleModel),
+      password: driver.password,
+      vehicleImage: driver.vehicleImage || undefined,
+    });
+    setSubmitting(false);
+    if (!result.ok) {
+      setFeedback({ tone: 'error', message: result.error || 'Driver registration failed.' });
+      return;
+    }
+    setFeedback(null);
   };
 
-  const handleCompleteRegistration = async () => {
-    if (!password) {
-      setError("Please fill all fields");
-      return;
-    }
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters");
-      return;
-    }
-
-    setLoading(true);
-    try {
-      // 1. Link Password Credential
-      if (mobile !== '9999999999') {
-        await setupPassword(mobile, password);
-      }
-
-      // 2. Save Profile
-      const role = view === 'REGISTER_DRIVER' ? 'owner' : 'passenger';
-      await login(role, {
-        name: role === 'owner' ? name : 'New Passenger',
-        mobile,
-        ...(role === 'owner' ? { vehicleNo, vehicleType } : {})
+  const doLogin = async () => {
+    if (!credentials.identifier.trim() || !credentials.password) {
+      setFeedback({
+        tone: 'error',
+        message: loginRole === 'passenger' ? 'Enter your passenger email and password.' : 'Enter your driver mobile number and password.',
       });
-      // AppContext will detect doc and redirect
-    } catch (error: any) {
-      setLoading(false);
-      console.error("Registration Error:", error);
-      if (error.code === 'auth/operation-not-allowed') {
-        setError("Configuration Error: Email/Password Auth is not enabled in Firebase Console.");
-      } else if (error.code === 'auth/email-already-in-use') {
-        setError("Account already exists. Please Login.");
-      } else if (error.message.includes("User already registered")) {
-        setError(error.message);
-      } else {
-        setError("Registration Failed: " + error.message);
-      }
-    }
-  };
-
-  const handleResetPassword = async () => {
-    if (!password || password.length < 6) {
-      setError("Password must be at least 6 characters");
       return;
     }
-    setLoading(true);
-    try {
-      await resetPassword(password);
-      alert("Password Reset Successfully! Please Login.");
-      resetState();
-      setView('LOGIN');
-    } catch (error: any) {
-      setLoading(false);
-      setError("Reset Failed: " + error.message);
+    setSubmitting(true);
+    const result = await login({
+      role: loginRole,
+      identifier: credentials.identifier,
+      password: credentials.password,
+    });
+    setSubmitting(false);
+    if (!result.ok) {
+      setFeedback({ tone: 'error', message: result.error || 'Login failed.' });
+      return;
     }
+    setFeedback(null);
   };
 
+  const visibleLandingPlaces =
+    placeFilter === 'All Places'
+      ? landingPlaceSpotlights
+      : landingPlaceSpotlights.filter((place) => place.category === placeFilter);
 
-
-  const handleOtpChange = (element: HTMLInputElement, index: number) => {
-    if (isNaN(Number(element.value))) return;
-    const newOtp = [...otp];
-    newOtp[index] = element.value;
-    setOtp(newOtp);
-    if (element.nextSibling && element.value) {
-      (element.nextSibling as HTMLElement).focus();
-    }
-  };
-
-  const renderWelcome = () => (
-    <div className="space-y-4 animate-in fade-in slide-in-from-bottom duration-500">
-      <button
-        onClick={() => { resetState(); setView('LOGIN'); }}
-        className="w-full bg-[#7209b7] text-white py-4 rounded-xl font-bold text-lg shadow-lg hover:opacity-90 transition"
-      >
-        LOGIN
-      </button>
-      <div className="flex items-center gap-4 py-2">
-        <div className="h-[1px] bg-black flex-1"></div>
-        <span className="text-black text-sm font-black uppercase tracking-wider">Register</span>
-        <div className="h-[1px] bg-black flex-1"></div>
-      </div>
-      <div className="grid grid-cols-2 gap-4">
-        <button
-          onClick={() => { resetState(); setView('REGISTER_PASSENGER'); }}
-          className="w-full bg-gradient-to-r from-blue-500 to-blue-600 text-white py-2 rounded-xl font-bold text-base shadow-md hover:shadow-lg hover:scale-[1.02] active:scale-95 transition-all duration-300 uppercase tracking-wide"
-        >
-          Passenger
-        </button>
-        <button
-          onClick={() => { resetState(); setView('REGISTER_DRIVER'); }}
-          className="w-full bg-gradient-to-r from-sky-500 to-cyan-600 text-white py-2 rounded-xl font-bold text-base shadow-md hover:shadow-lg hover:scale-[1.02] active:scale-95 transition-all duration-300 uppercase tracking-wide"
-        >
-          Driver
-        </button>
-      </div>
-    </div>
-  );
-
-  const renderLogin = () => (
-    <div className="animate-in fade-in slide-in-from-right duration-300">
-      <h2 className="text-xl font-bold text-gray-800 mb-6">Login</h2>
-
-      <div className="space-y-4">
-        <div>
-          <label className="text-xs font-bold text-[var(--login-text)] uppercase tracking-wide">Mobile Number</label>
-          <div className="flex items-center border-b-2 border-gray-200 py-2 focus-within:border-[var(--login-focus)] transition-colors">
-            <span className="text-gray-800 font-bold mr-3 text-xl">+91</span>
-            <input
-              type="tel"
-              value={mobile}
-              onChange={(e) => setMobile(e.target.value.replace(/\D/g, ''))}
-              className="flex-1 outline-none font-bold text-2xl text-[var(--login-text)] bg-[var(--login-input-bg)]"
-              placeholder="99999 99999"
-              maxLength={10}
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className="text-xs font-bold text-[var(--login-text)] uppercase tracking-wide">Password</label>
-          <div className="flex items-center border-b-2 border-gray-200 py-2 focus-within:border-[var(--login-focus)] transition-colors">
-            <Lock size={20} className="text-gray-400 mr-2" />
-            <input
-              type={showPassword ? "text" : "password"}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="flex-1 outline-none font-bold text-xl text-[var(--login-text)] bg-[var(--login-input-bg)]"
-              placeholder="Enter Password"
-            />
-            <button onClick={() => setShowPassword(!showPassword)} className="text-gray-400 hover:text-gray-600">
-              {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
+  if (screen === 'home') {
+    return (
+      <div className="min-h-screen bg-[#0a0a0a] px-6 pb-12 pt-10 text-white">
+        <div className="mx-auto max-w-md">
+          <div className="flex items-start justify-between gap-4">
+            <LandingBrand />
+            <button
+              className="flex h-11 shrink-0 items-center gap-2 rounded-full border border-white/10 bg-[#151515] px-3 text-[11px] font-bold uppercase tracking-[0.18em] text-white shadow-[0_6px_0_0_#101010] transition-all active:translate-y-[2px] active:shadow-[0_3px_0_0_#101010]"
+              type="button"
+              onClick={() => openScreen('login', { tone: 'info', message: 'Login to open the marketplace, bookings, and profile.' })}
+            >
+              <span className="material-symbols-outlined text-[18px] text-[#00bbf9]">login</span>
+              Login
             </button>
           </div>
-        </div>
 
-        <div className="flex justify-end">
-          <button onClick={() => { resetState(); setView('FORGOT_PASSWORD'); }} className="text-xs font-bold text-[#7209b7] hover:underline">
-            Forgot Password?
-          </button>
-        </div>
-
-        <button
-          onClick={handleLogin}
-          disabled={loading || mobile.length < 10 || !password}
-          className="w-full bg-[#E02E49] text-white py-4 rounded-xl font-bold text-lg shadow-lg hover:opacity-90 transition"
-        >
-          {loading ? <Loader2 className="animate-spin mx-auto" /> : 'LOGIN'}
-        </button>
-      </div>
-
-
-    </div>
-  );
-
-  const renderRegister = (role: 'passenger' | 'owner') => (
-    <div className="animate-in fade-in slide-in-from-right duration-300">
-      <h2 className="text-xl font-bold text-gray-800 mb-6">Register as {role === 'passenger' ? 'Passenger' : 'Driver'}</h2>
-
-      {!confirmResult ? (
-        <div className="space-y-4">
-          {role === 'owner' && (
-            <>
-              <div>
-                <label className="text-xs font-bold text-gray-400 uppercase">Full Name</label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full py-3 border-b-2 border-gray-200 outline-none font-bold text-gray-800 bg-transparent"
-                  placeholder="Enter your name"
-                />
+          <div className="landing-hero-card relative mt-8 overflow-hidden rounded-[2.65rem]">
+            <div className="landing-hero-veil" />
+            <div className="landing-hero-gridlines" />
+            <div className="landing-hero-beam landing-hero-beam-a" />
+            <div className="landing-hero-beam landing-hero-beam-b" />
+            <div className="landing-hero-orb landing-hero-orb-a" />
+            <div className="landing-hero-orb landing-hero-orb-b" />
+            <div className="landing-hero-outline" />
+            <div className="relative z-10 px-7 pb-8 pt-7">
+              <div className="landing-hero-chip">Marketplace</div>
+              <div className="mt-5">
+                <LandingHeroIllustration />
               </div>
-              <div>
-                <label className="text-xs font-bold text-gray-400 uppercase">Vehicle Number</label>
-                <input
-                  type="text"
-                  value={vehicleNo}
-                  onChange={(e) => setVehicleNo(e.target.value)}
-                  className="w-full py-3 border-b-2 border-gray-200 outline-none font-bold text-gray-800 uppercase bg-transparent"
-                  placeholder="JK-10-XXXX"
-                />
+              <div className="mt-6">
+                <h1 className="landing-hero-title landing-hero-title-case">Ladakh Connect</h1>
+                <div className="landing-hero-tagline">
+                  Experience the Journey
+                </div>
+                <p className="landing-hero-description">
+                  <span className="landing-hero-description-emphasis block">Discover rides, choose your seat, and move through Ladakh</span>
+                  <span className="landing-hero-description-soft block">with a cleaner passenger-and-driver marketplace.</span>
+                </p>
+                <div className="landing-hero-divider" />
               </div>
-              <div>
-                <label className="text-xs font-bold text-gray-400 uppercase">Vehicle Type</label>
-                <select
-                  value={vehicleType}
-                  onChange={(e) => setVehicleType(e.target.value)}
-                  className="w-full py-3 border-b-2 border-gray-200 outline-none font-bold text-gray-800 bg-transparent"
+            </div>
+          </div>
+
+          <div className="mt-8 space-y-6">
+            <button className="flex w-full items-center justify-between rounded-[2rem] bg-[#9b5de5] px-8 py-5 font-headline text-2xl font-bold shadow-[0_10px_0_0_#6f3bc0] transition-all active:translate-y-[3px] active:shadow-[0_4px_0_0_#6f3bc0]" type="button" onClick={() => openScreen('passenger')}>
+              <span>Register as Passenger</span>
+              <span className="material-symbols-outlined text-4xl">arrow_forward</span>
+            </button>
+            <button className="flex w-full items-center justify-between rounded-[2rem] bg-[#00bbf9] px-8 py-5 font-headline text-2xl font-bold text-black shadow-[0_10px_0_0_#0089bb] transition-all active:translate-y-[3px] active:shadow-[0_4px_0_0_#0089bb]" type="button" onClick={() => openScreen('driver')}>
+              <span>Register as Driver</span>
+              <span className="material-symbols-outlined text-4xl">arrow_forward</span>
+            </button>
+          </div>
+
+          <div className="mt-10 flex flex-col items-center gap-3 text-center">
+            <button
+              className="inline-flex items-center justify-center rounded-full border border-[#35db7b]/35 bg-[#1f9b51] px-6 py-3 font-headline text-lg font-bold text-white shadow-[0_8px_0_0_#0e5a2d] transition-all active:translate-y-[3px] active:shadow-[0_4px_0_0_#0e5a2d]"
+              type="button"
+              onClick={() => openScreen('login')}
+            >
+              Already have an account? Login
+            </button>
+          </div>
+
+          <div className="mt-8">
+            <FeedbackBanner feedback={feedback} />
+          </div>
+
+          <div className="mt-12">
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="font-headline text-[2rem] font-bold tracking-[-0.04em] text-white">Popular Routes</h2>
+              <button
+                className="text-sm font-bold uppercase tracking-[0.18em] text-[#b984ff] transition hover:text-white"
+                type="button"
+                onClick={() => openScreen('login', { tone: 'info', message: 'Login to browse and book live routes.' })}
+              >
+                See All
+              </button>
+            </div>
+
+            <div className="mt-6 space-y-5">
+              {landingPopularRoutes.map((route) => (
+                <button
+                  key={route.route}
+                  type="button"
+                  onClick={() => openScreen('login', { tone: 'info', message: `Login to book ${route.route}.` })}
+                  className="landing-route-card w-full text-left"
                 >
-                  {VEHICLES.map(v => (
-                    <option key={v.type} value={v.type}>{v.type}</option>
-                  ))}
-                </select>
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="text-[11px] font-black uppercase tracking-[0.16em] text-[#f15bb5]">{route.label}</p>
+                      <h3 className="mt-4 font-headline text-[2.05rem] font-bold leading-none tracking-[-0.05em] text-white">{route.route}</h3>
+                    </div>
+                    <div
+                      className="landing-route-badge"
+                      style={{
+                        backgroundColor: route.accent,
+                        boxShadow:
+                          route.accent === '#fee440'
+                            ? '0 9px 0 rgba(92, 80, 10, 0.98)'
+                            : route.accent === '#0ebdfc'
+                              ? '0 9px 0 rgba(7, 88, 115, 0.98)'
+                              : '0 9px 0 rgba(79, 29, 149, 0.98)',
+                      }}
+                    >
+                      {route.badge}
+                    </div>
+                  </div>
+
+                  <div className="mt-9 flex items-center gap-4">
+                    <div className="flex -space-x-3">
+                      <div className="landing-route-avatar bg-[#f7f3ff] text-[#171717]">
+                        <span className="material-symbols-outlined text-[18px]">directions_car</span>
+                      </div>
+                      <div className="landing-route-avatar bg-[#ffb27d] text-[#171717]">
+                        <span className="material-symbols-outlined text-[18px]">person</span>
+                      </div>
+                    </div>
+                    <p className="text-[13px] font-medium uppercase tracking-[0.08em] text-white/62">{route.note}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-12">
+            <div className="rounded-[1.8rem] border border-[#4f1d95] bg-[#121216] p-5 shadow-[0_8px_0_0_#27104f]">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.28em] text-[#57c7ff]">Select a Place</p>
+                  <p className="mt-2 text-sm text-white/65">Filter destination previews before destination booking opens.</p>
+                </div>
+                <div className="shrink-0 rounded-full border border-[#f2bfd7] bg-[#f2bfd7] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.22em] text-[#5f2343]">
+                  Coming Soon
+                </div>
               </div>
-            </>
-          )}
 
-          <div>
-            <label className="text-xs font-bold text-gray-400 uppercase">Mobile Number</label>
-            <div className="flex items-center border-b-2 border-gray-200 py-2">
-              <span className="text-gray-800 font-bold mr-3">+91</span>
-              <input
-                type="tel"
-                value={mobile}
-                onChange={(e) => setMobile(e.target.value.replace(/\D/g, ''))}
-                className="flex-1 outline-none font-bold text-xl text-black bg-transparent"
-                placeholder="99999 99999"
-                maxLength={10}
-              />
+              <div className="mt-4 flex gap-3 overflow-x-auto pb-1">
+                {landingPlaceFilters.map((filter) => {
+                  const active = filter === placeFilter;
+
+                  return (
+                    <button
+                      key={filter}
+                      type="button"
+                      onClick={() => setPlaceFilter(filter)}
+                      className={`shrink-0 rounded-full px-4 py-3 text-[11px] font-bold uppercase tracking-[0.2em] transition-all ${
+                        active
+                          ? 'bg-[#9B5DE5] text-white shadow-[0_6px_0_0_#6f3bc0]'
+                          : 'border border-[#4f1d95] bg-[#181424] text-white/75'
+                      }`}
+                    >
+                      {filter}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="mt-6 space-y-5">
+              {visibleLandingPlaces.map((place) => (
+                <div
+                  key={place.name}
+                  className="relative overflow-hidden rounded-[2rem] border border-[#4f1d95] bg-[#161616] shadow-[0_10px_0_0_#27104f]"
+                  style={{
+                    backgroundImage: `url('${place.image}')`,
+                    backgroundPosition: 'center',
+                    backgroundSize: 'cover',
+                  }}
+                >
+                  <div className="bg-black/45 px-5 pb-5 pt-28">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#f2bfd7]">{place.category}</p>
+                        <h3 className="font-headline text-[2rem] font-bold leading-none text-white">{place.name}</h3>
+                        <p className="mt-3 max-w-[240px] text-sm leading-6 text-white/85">{place.blurb}</p>
+                      </div>
+                      <div className="shrink-0 rounded-full border border-[#f2bfd7] bg-[#f2bfd7] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.22em] text-[#5f2343]">
+                        Coming Soon
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
-
-          <button
-            onClick={handleSendOtp}
-            disabled={loading || mobile.length < 10 || (role === 'owner' && (!name || !vehicleNo))}
-            className={`w-full bg-green-600 text-white py-5 rounded-xl font-black text-xl shadow-xl mt-6 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-green-700 transition transform hover:scale-[1.01]`}
-          >
-            {loading ? <Loader2 className="animate-spin mx-auto w-8 h-8" /> : 'Verify & Register'}
-          </button>
-
         </div>
-      ) : !otpVerified ? (
-        renderOtpInput()
-      ) : (
-        <div className="space-y-4">
-          <div>
-            <label className="text-xs font-bold text-gray-400 uppercase">Set Password</label>
-            <div className="flex items-center border-b-2 border-gray-200 py-2">
-              <Lock size={18} className="text-gray-400 mr-2" />
-              <input
-                type={showPassword ? "text" : "password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="flex-1 outline-none font-bold text-lg text-gray-800 bg-transparent"
-                placeholder="Min 6 chars"
-              />
-              <button onClick={() => setShowPassword(!showPassword)} className="text-gray-400 hover:text-gray-600">
-                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </div>
-          </div>
-
-          <button
-            onClick={handleCompleteRegistration}
-            disabled={loading || !password}
-            className={`w-full bg-green-600 text-white py-5 rounded-xl font-black text-xl shadow-xl mt-6 hover:bg-green-700 transition transform hover:scale-[1.01]`}
-          >
-            {loading ? <Loader2 className="animate-spin mx-auto w-8 h-8" /> : 'Create Account'}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-
-  const renderForgotPassword = () => (
-    <div className="animate-in fade-in slide-in-from-right duration-300">
-      <h2 className="text-xl font-bold text-gray-800 mb-6">Reset Password</h2>
-
-      {!confirmResult ? (
-        <div className="space-y-4">
-          <div>
-            <label className="text-xs font-bold text-gray-400 uppercase">Mobile Number</label>
-            <div className="flex items-center border-b-2 border-gray-200 py-2">
-              <span className="text-gray-800 font-bold mr-3">+91</span>
-              <input
-                type="tel"
-                value={mobile}
-                onChange={(e) => setMobile(e.target.value.replace(/\D/g, ''))}
-                className="flex-1 outline-none font-bold text-xl text-black bg-transparent"
-                placeholder="99999 99999"
-                maxLength={10}
-              />
-            </div>
-          </div>
-          <button
-            onClick={handleSendOtp}
-            disabled={loading || mobile.length < 10}
-            className="w-full bg-[#E02E49] text-white py-4 rounded-xl font-bold text-lg shadow-lg mt-4"
-          >
-            {loading ? <Loader2 className="animate-spin mx-auto" /> : 'Send OTP'}
-          </button>
-        </div>
-      ) : !otpVerified ? (
-        renderOtpInput()
-      ) : (
-        <div className="space-y-4">
-          <div>
-            <label className="text-xs font-bold text-gray-400 uppercase">New Password</label>
-            <div className="flex items-center border-b-2 border-gray-200 py-2">
-              <Lock size={18} className="text-gray-400 mr-2" />
-              <input
-                type={showPassword ? "text" : "password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="flex-1 outline-none font-bold text-lg text-gray-800 bg-transparent"
-                placeholder="Min 6 chars"
-              />
-              <button onClick={() => setShowPassword(!showPassword)} className="text-gray-400 hover:text-gray-600">
-                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </div>
-          </div>
-          <button
-            onClick={handleResetPassword}
-            disabled={loading || !password}
-            className="w-full bg-[#E02E49] text-white py-4 rounded-xl font-bold text-lg shadow-lg mt-4"
-          >
-            {loading ? <Loader2 className="animate-spin mx-auto" /> : 'Reset Password'}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-
-  const renderOtpInput = () => (
-    <div className="animate-in fade-in slide-in-from-right duration-300">
-      <p className="text-gray-400 text-sm mb-8">Enter OTP sent to <span className="font-bold text-gray-800">+91 {mobile}</span></p>
-      <div className="flex justify-between gap-2 mb-8">
-        {otp.map((digit, index) => (
-          <input
-            key={index}
-            type="text"
-            maxLength={1}
-            value={digit}
-            onChange={(e) => handleOtpChange(e.target, index)}
-            name={`otp-${index}`}
-            className="w-10 h-10 border-2 border-gray-200 rounded-xl text-center text-lg font-bold focus:border-mmt-blue outline-none bg-white text-black"
-          />
-        ))}
       </div>
-      <button
-        onClick={handleVerifyOtp}
-        disabled={loading}
-        className="w-full bg-[#E02E49] text-white py-4 rounded-xl font-bold text-lg shadow-lg"
-      >
-        {loading ? <Loader2 className="animate-spin mx-auto" /> : 'Verify OTP'}
-      </button>
-    </div>
-  );
+    );
+  }
+
+  if (screen === 'passenger') {
+    return (
+      <Shell title="Create your rider profile" eyebrow="Passenger Registration" subtitle="Build a passenger account, upload your photo, and move straight into the ride marketplace once you register." feedback={feedback} onBack={() => openScreen('home')}>
+        <UploadButton id="passenger-photo-input" title={passenger.avatar ? 'Passenger photo added' : 'Upload passenger photo'} subtitle={passenger.avatar ? 'Your profile image is ready for bookings and tickets.' : 'Tap to choose a profile image from your device.'} image={passenger.avatar || undefined} icon="photo_camera" accent="bg-[#9b5de5]" onChange={(event) => void loadImage(event, (value) => setPassenger((current) => ({ ...current, avatar: value })))} />
+        <Field label="Full Name">
+          <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 text-white outline-none focus:border-[#9b5de5]" placeholder="Enter your full name" type="text" value={passenger.name} onChange={(event) => setPassenger((current) => ({ ...current, name: event.target.value }))} />
+        </Field>
+        <Field label="Email">
+          <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 text-white outline-none focus:border-[#00bbf9]" placeholder="Enter your email" type="email" value={passenger.email} onChange={(event) => setPassenger((current) => ({ ...current, email: event.target.value }))} />
+        </Field>
+        <Field label="Mobile Number">
+          <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 text-white outline-none focus:border-[#00bbf9]" placeholder="Enter your mobile number" type="tel" value={passenger.mobile} onChange={(event) => setPassenger((current) => ({ ...current, mobile: event.target.value.replace(/\D/g, '').slice(0, 10) }))} />
+        </Field>
+        <Field label="Password">
+          <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 text-white outline-none focus:border-[#f15bb5]" placeholder="Create a password" type="password" value={passenger.password} onChange={(event) => setPassenger((current) => ({ ...current, password: event.target.value }))} />
+        </Field>
+        <Field label="Confirm Password">
+          <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 text-white outline-none focus:border-[#f15bb5]" placeholder="Confirm your password" type="password" value={passenger.confirmPassword} onChange={(event) => setPassenger((current) => ({ ...current, confirmPassword: event.target.value }))} />
+        </Field>
+        <label className="flex items-start gap-4 rounded-[1.8rem] border border-white/8 bg-[#151515] p-5">
+          <input checked={passenger.acceptedTerms} className="mt-1 h-5 w-5 rounded border-white/20 bg-[#0a0a0a]" type="checkbox" onChange={() => setPassenger((current) => ({ ...current, acceptedTerms: !current.acceptedTerms }))} />
+          <span className="text-sm leading-6 text-white/75">I agree to the passenger safety rules, fixed-route booking terms, and marketplace travel guidelines.</span>
+        </label>
+        <button className="flex h-20 w-full items-center justify-center gap-3 rounded-full bg-[#9b5de5] font-headline text-xl font-bold shadow-[0_10px_0_0_#6f3bc0] transition-all active:translate-y-[3px] active:shadow-[0_4px_0_0_#6f3bc0]" type="button" onClick={() => void handleRegisterPassenger()} disabled={submitting}>
+          {submitting ? 'Creating Profile...' : 'Complete Registration'}
+          <span className="material-symbols-outlined">arrow_forward</span>
+        </button>
+      </Shell>
+    );
+  }
+
+  if (screen === 'driver') {
+    return (
+      <Shell title="Create your driver console" eyebrow="Driver Registration" subtitle="Set up your driver profile, vehicle, and login credentials so you can publish rides and manage exact seats." feedback={feedback} onBack={() => openScreen('home')}>
+        <UploadButton id="driver-photo-input" title={driver.vehicleImage ? 'Vehicle photo added' : 'Upload vehicle photo'} subtitle={driver.vehicleImage ? 'Your vehicle image is ready for the driver profile.' : 'Tap to choose a clear vehicle image from your device.'} image={driver.vehicleImage || undefined} icon="directions_car" accent="bg-[#00bbf9]" onChange={(event) => void loadImage(event, (value) => setDriver((current) => ({ ...current, vehicleImage: value })))} />
+        <Field label="Driver Name">
+          <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 text-white outline-none focus:border-[#9b5de5]" placeholder="Enter driver name" type="text" value={driver.name} onChange={(event) => setDriver((current) => ({ ...current, name: event.target.value }))} />
+        </Field>
+        <Field label="Mobile Number">
+          <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 text-white outline-none focus:border-[#00bbf9]" placeholder="Enter driver mobile number" type="tel" value={driver.mobile} onChange={(event) => setDriver((current) => ({ ...current, mobile: event.target.value.replace(/\D/g, '').slice(0, 10) }))} />
+        </Field>
+        <Field label="License Number">
+          <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 uppercase text-white outline-none focus:border-[#00bbf9]" placeholder="Enter license number" type="text" value={driver.license} onChange={(event) => setDriver((current) => ({ ...current, license: event.target.value.toUpperCase() }))} />
+        </Field>
+        <Field label="Vehicle Model">
+          <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 text-white outline-none focus:border-[#f15bb5]" placeholder="Example: Innova Crysta" type="text" value={driver.vehicleModel} onChange={(event) => setDriver((current) => ({ ...current, vehicleModel: event.target.value }))} />
+        </Field>
+        <Field label="Vehicle Plate">
+          <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 uppercase text-white outline-none focus:border-[#f15bb5]" placeholder="Enter vehicle plate" type="text" value={driver.vehicleNo} onChange={(event) => setDriver((current) => ({ ...current, vehicleNo: event.target.value.toUpperCase() }))} />
+        </Field>
+        <Field label="Password">
+          <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 text-white outline-none focus:border-[#f15bb5]" placeholder="Create a password" type="password" value={driver.password} onChange={(event) => setDriver((current) => ({ ...current, password: event.target.value }))} />
+        </Field>
+        <Field label="Confirm Password">
+          <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 text-white outline-none focus:border-[#f15bb5]" placeholder="Confirm your password" type="password" value={driver.confirmPassword} onChange={(event) => setDriver((current) => ({ ...current, confirmPassword: event.target.value }))} />
+        </Field>
+        <label className="flex items-start gap-4 rounded-[1.8rem] border border-white/8 bg-[#151515] p-5">
+          <input checked={driver.acceptedTerms} className="mt-1 h-5 w-5 rounded border-white/20 bg-[#0a0a0a]" type="checkbox" onChange={() => setDriver((current) => ({ ...current, acceptedTerms: !current.acceptedTerms }))} />
+          <span className="text-sm leading-6 text-white/75">I agree to route compliance, passenger safety standards, and the Ladakh marketplace terms for drivers.</span>
+        </label>
+        <button className="flex h-20 w-full items-center justify-center gap-3 rounded-full bg-[#00bbf9] font-headline text-xl font-bold text-black shadow-[0_10px_0_0_#0089bb] transition-all active:translate-y-[3px] active:shadow-[0_4px_0_0_#0089bb]" type="button" onClick={() => void handleRegisterDriver()} disabled={submitting}>
+          {submitting ? 'Creating Console...' : 'Register as Driver'}
+          <span className="material-symbols-outlined">arrow_forward</span>
+        </button>
+      </Shell>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-[var(--login-bg)] flex flex-col relative">
-      <div id="recaptcha-container"></div>
-
-      {/* Header */}
-      <div className={`h-[40vh] bg-violet-700 relative overflow-hidden rounded-b-[40px] shadow-2xl flex items-center justify-center transition-all duration-500`}>
-        <div className="text-center text-white pb-10">
-          <div className="w-20 h-20 bg-white/20 backdrop-blur-md p-3 rounded-full mb-4 border border-white/30 mx-auto flex items-center justify-center">
-            <MapPin className="text-white" size={32} fill="currentColor" />
+    <Shell title="Open your marketplace" eyebrow="Login" subtitle={loginRole === 'passenger' ? 'Use your passenger email and password to continue into the marketplace.' : 'Use your driver mobile number and password to open the driver console.'} feedback={feedback} onBack={() => openScreen('home')}>
+      <div className="rounded-[2rem] bg-[radial-gradient(circle_at_top_left,rgba(155,93,229,.35),transparent_30%),radial-gradient(circle_at_bottom_right,rgba(0,187,249,.25),transparent_36%),linear-gradient(180deg,#191919_0%,#121212_100%)] p-8 shadow-[0_10px_0_0_#6f3bc0]">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#00bbf9]">Gateway</p>
+            <h2 className="mt-2 font-headline text-3xl font-bold">{loginRole === 'passenger' ? 'Passenger Sign In' : 'Driver Sign In'}</h2>
           </div>
-          <h1 className="text-3xl font-extrabold tracking-tight">Taxi Booking Ladakh</h1>
-          <p className="text-white/80 text-xs font-bold uppercase tracking-widest mt-1">Your Journey Begins Here</p>
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#9b5de5] shadow-[0_6px_0_0_#6f3bc0]">
+            <span className="material-symbols-outlined text-black" style={{ fontVariationSettings: "'FILL' 1" }}>lock_open</span>
+          </div>
         </div>
       </div>
-
-      {/* Card */}
-      <div className="flex-1 px-6 -mt-16 relative z-20 pb-10">
-        <div className="bg-[var(--login-input-bg)] rounded-[2rem] shadow-floating p-8 min-h-[400px]">
-          {view !== 'WELCOME' && (
-            <button onClick={() => { resetState(); setView('WELCOME'); setConfirmResult(null); setError(null); }} className="mb-4 text-gray-400 hover:text-gray-600 flex items-center gap-1 text-xs font-bold uppercase">
-              <ChevronLeft size={14} /> Back
+      <div className="grid grid-cols-2 gap-3 rounded-[1.8rem] border border-white/8 bg-[#151515] p-2">
+        {([
+          { value: 'passenger', label: 'Passenger' },
+          { value: 'owner', label: 'Driver' },
+        ] as const).map((item) => {
+          const active = loginRole === item.value;
+          return (
+            <button
+              key={item.value}
+              type="button"
+              onClick={() => {
+                setLoginRole(item.value);
+                setFeedback(null);
+              }}
+              className={`rounded-[1.3rem] px-4 py-3 text-sm font-bold uppercase tracking-[0.22em] transition-all ${
+                active ? 'bg-[#9b5de5] text-white shadow-[0_6px_0_0_#6f3bc0]' : 'text-white/55'
+              }`}
+            >
+              {item.label}
             </button>
-          )}
-
-          {error && (
-            <div className="mb-4 bg-red-50 text-[var(--login-error)] p-3 rounded-xl text-xs font-bold flex items-center gap-2 border border-[var(--login-error)]/20">
-              <AlertCircle size={16} /> {error}
-            </div>
-          )}
-
-          {view === 'WELCOME' && renderWelcome()}
-          {view === 'LOGIN' && renderLogin()}
-          {view === 'REGISTER_PASSENGER' && renderRegister('passenger')}
-          {view === 'REGISTER_DRIVER' && renderRegister('owner')}
-          {view === 'FORGOT_PASSWORD' && renderForgotPassword()}
-        </div>
+          );
+        })}
       </div>
-    </div>
+      <Field label={loginRole === 'passenger' ? 'Passenger Email' : 'Driver Mobile'}>
+        <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 text-white outline-none focus:border-[#9b5de5]" placeholder="Enter your account identifier" type="text" value={credentials.identifier} onChange={(event) => setCredentials((current) => ({ ...current, identifier: event.target.value }))} />
+      </Field>
+      <Field label="Password">
+        <input className="h-16 w-full rounded-full border border-white/5 bg-[#151515] px-6 text-white outline-none focus:border-[#f15bb5]" placeholder="Enter your password" type="password" value={credentials.password} onChange={(event) => setCredentials((current) => ({ ...current, password: event.target.value }))} />
+      </Field>
+      <button className="flex h-20 w-full items-center justify-center gap-3 rounded-full bg-[#f15bb5] font-headline text-xl font-bold text-[#42052b] shadow-[0_10px_0_0_#8f2f6b] transition-all active:translate-y-[3px] active:shadow-[0_4px_0_0_#8f2f6b]" type="button" onClick={() => void doLogin()} disabled={submitting}>
+        {submitting ? 'Opening Account...' : 'Login'}
+        <span className="material-symbols-outlined">arrow_forward</span>
+      </button>
+      <div className="grid grid-cols-2 gap-4">
+        <button className="rounded-[1.8rem] border border-white/8 bg-[#151515] px-5 py-5 text-left" type="button" onClick={() => openScreen('passenger')}>
+          <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-[#9b5de5]">New rider?</p>
+          <p className="mt-2 font-headline text-xl font-bold">Passenger Registration</p>
+        </button>
+        <button className="rounded-[1.8rem] border border-white/8 bg-[#151515] px-5 py-5 text-left" type="button" onClick={() => openScreen('driver')}>
+          <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-[#00bbf9]">New driver?</p>
+          <p className="mt-2 font-headline text-xl font-bold">Driver Registration</p>
+        </button>
+      </div>
+    </Shell>
   );
 };
